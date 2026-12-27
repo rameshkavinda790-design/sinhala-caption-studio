@@ -1,0 +1,630 @@
+import type {
+  CaptionSegment,
+  CaptionStyle,
+  ExportBackgroundMode,
+  ExportProgressState,
+  ExportQuality,
+  MediaAsset,
+  WordTiming,
+} from '../types/caption';
+
+export interface BurnInResult {
+  blob: Blob;
+  extension: 'mp4' | 'webm';
+  mimeType: string;
+  width: number;
+  height: number;
+  bitrateBps: number;
+}
+
+export interface VideoExportOptions {
+  quality?: ExportQuality;
+  backgroundMode?: ExportBackgroundMode;
+}
+
+/**
+ * Computes export canvas dimensions for video or audio assets.
+ * 'original' preserves exact native videoWidth x videoHeight (1080p/2K/4K).
+ * '1080p' downscales smoothly to <=1080p short edge for low-RAM stability.
+ */
+export function computeExportDimensions(
+  rawWidth: number,
+  rawHeight: number,
+  quality: ExportQuality
+): { width: number; height: number } {
+  const safeW = Math.max(2, Math.round(rawWidth));
+  const safeH = Math.max(2, Math.round(rawHeight));
+
+  if (quality === 'original') {
+    return { width: safeW, height: safeH };
+  }
+
+  const shortEdge = Math.min(safeW, safeH);
+  const longEdge = Math.max(safeW, safeH);
+  const scale = Math.min(1, 1080 / shortEdge, 1920 / longEdge);
+
+  if (scale >= 1) {
+    return { width: safeW, height: safeH };
+  }
+
+  return {
+    width: Math.max(320, Math.round((safeW * scale) / 2) * 2),
+    height: Math.max(240, Math.round((safeH * scale) / 2) * 2),
+  };
+}
+
+/**
+ * Scales MediaRecorder video bitrate based on resolution:
+ * - 4K (2160p+): 40 Mbps
+ * - 2K (1440p):  25 Mbps
+ * - 1080p:       15 Mbps
+ * - <1080p:       8 Mbps
+ */
+export function computeDynamicVideoBitrate(width: number, height: number): number {
+  const shortEdge = Math.min(width, height);
+  const longEdge = Math.max(width, height);
+
+  if (shortEdge >= 2160 || longEdge >= 3840) {
+    return 40_000_000;
+  }
+  if (shortEdge >= 1440 || longEdge >= 2560) {
+    return 25_000_000;
+  }
+  if (shortEdge >= 1080 || longEdge >= 1920) {
+    return 15_000_000;
+  }
+  return 8_000_000;
+}
+
+const MIME_CANDIDATES = [
+  { mime: 'video/mp4;codecs=avc1,mp4a.40.2', ext: 'mp4' as const },
+  { mime: 'video/mp4', ext: 'mp4' as const },
+  { mime: 'video/webm;codecs=vp9,opus', ext: 'webm' as const },
+  { mime: 'video/webm;codecs=vp8,opus', ext: 'webm' as const },
+  { mime: 'video/webm', ext: 'webm' as const },
+];
+
+function pickSupportedRecorderFormat(): { mime: string; ext: 'mp4' | 'webm' } {
+  if (typeof MediaRecorder === 'undefined') {
+    throw new Error('MediaRecorder API is not supported in this browser.');
+  }
+  for (const candidate of MIME_CANDIDATES) {
+    if (MediaRecorder.isTypeSupported(candidate.mime)) {
+      return candidate;
+    }
+  }
+  return { mime: 'video/webm', ext: 'webm' };
+}
+
+/**
+ * Exports a video with client-side burned-in animated Sinhala captions using
+ * HTML5 <canvas> + Web Audio + MediaRecorder (zero server rendering, low RAM).
+ */
+export async function exportBurnedInVideo(
+  media: MediaAsset,
+  segments: CaptionSegment[],
+  style: CaptionStyle,
+  onProgress: (state: ExportProgressState) => void,
+  signal?: AbortSignal,
+  options: VideoExportOptions = {}
+): Promise<BurnInResult> {
+  const quality: ExportQuality = options.quality ?? 'original';
+  const backgroundMode: ExportBackgroundMode = options.backgroundMode ?? 'video';
+
+  if (typeof document !== 'undefined' && 'fonts' in document) {
+    onProgress({
+      active: true,
+      progress: 2,
+      stage: `Loading "${style.fontFamily}" Sinhala font...`,
+    });
+    const sampleText =
+      segments
+        .slice(0, 3)
+        .map((s) => s.text)
+        .join(' ')
+        .slice(0, 80) || 'සිංහල ABC 123';
+    await Promise.all([
+      document.fonts
+        .load(`${style.fontWeight} ${style.fontSize}px "${style.fontFamily}"`, sampleText)
+        .catch(() => {}),
+      document.fonts
+        .load(`400 ${style.fontSize}px "${style.fontFamily}"`, sampleText)
+        .catch(() => {}),
+    ]);
+    await document.fonts.ready;
+  }
+
+  const format = pickSupportedRecorderFormat();
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) {
+    throw new Error('Unable to initialize 2D canvas context.');
+  }
+
+  const mediaEl = document.createElement(media.kind === 'video' ? 'video' : 'audio');
+  mediaEl.src = media.objectUrl;
+  mediaEl.preload = 'auto';
+  mediaEl.crossOrigin = 'anonymous';
+
+  await new Promise<void>((resolve, reject) => {
+    const onLoaded = () => {
+      cleanupListeners();
+      resolve();
+    };
+    const onError = () => {
+      cleanupListeners();
+      reject(new Error('Failed to load media file for export.'));
+    };
+    const cleanupListeners = () => {
+      mediaEl.removeEventListener('loadedmetadata', onLoaded);
+      mediaEl.removeEventListener('error', onError);
+    };
+    mediaEl.addEventListener('loadedmetadata', onLoaded);
+    mediaEl.addEventListener('error', onError);
+  });
+
+  // Match video's exact native dimensions (or 1080p Fast when selected); audio defaults to 1080p/720p 16:9
+  let width = quality === '1080p' ? 1920 : 1280;
+  let height = quality === '1080p' ? 1080 : 720;
+  if (media.kind === 'video') {
+    const videoEl = mediaEl as HTMLVideoElement;
+    const rawW = videoEl.videoWidth || media.width || 1920;
+    const rawH = videoEl.videoHeight || media.height || 1080;
+    const dims = computeExportDimensions(rawW, rawH, quality);
+    width = dims.width;
+    height = dims.height;
+  }
+  canvas.width = width;
+  canvas.height = height;
+
+  const bitrateBps = computeDynamicVideoBitrate(width, height);
+
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const audioCtx = new AudioCtx();
+  const sourceNode = audioCtx.createMediaElementSource(mediaEl);
+  const destNode = audioCtx.createMediaStreamDestination();
+  sourceNode.connect(destNode);
+
+  // Also send silent output to speaker sink so Chromium keeps the audio clock advancing
+  const silentGain = audioCtx.createGain();
+  silentGain.gain.value = 0;
+  sourceNode.connect(silentGain);
+  silentGain.connect(audioCtx.destination);
+
+  const canvasStream = canvas.captureStream(30);
+  const combinedStream = new MediaStream([
+    ...canvasStream.getVideoTracks(),
+    ...destNode.stream.getAudioTracks(),
+  ]);
+
+  const chunks: BlobPart[] = [];
+  const recorder = new MediaRecorder(combinedStream, {
+    mimeType: format.mime,
+    videoBitsPerSecond: bitrateBps,
+  });
+
+  recorder.ondataavailable = (ev) => {
+    if (ev.data && ev.data.size > 0) {
+      chunks.push(ev.data);
+    }
+  };
+
+  let rafId = 0;
+  let stopped = false;
+
+  const cleanup = async () => {
+    if (stopped) return;
+    stopped = true;
+    if (rafId) cancelAnimationFrame(rafId);
+    mediaEl.pause();
+    mediaEl.removeAttribute('src');
+    mediaEl.load();
+    combinedStream.getTracks().forEach((t) => t.stop());
+    await audioCtx.close().catch(() => {});
+  };
+
+  return new Promise<BurnInResult>((resolve, reject) => {
+    const handleAbort = () => {
+      if (recorder.state !== 'inactive') {
+        recorder.stop();
+      }
+      void cleanup();
+      reject(new DOMException('Video export cancelled.', 'AbortError'));
+    };
+
+    if (signal?.aborted) {
+      handleAbort();
+      return;
+    }
+    signal?.addEventListener('abort', handleAbort, { once: true });
+
+    recorder.onerror = () => {
+      signal?.removeEventListener('abort', handleAbort);
+      void cleanup();
+      reject(new Error('MediaRecorder encountered an encoding error during export.'));
+    };
+
+    recorder.onstop = () => {
+      signal?.removeEventListener('abort', handleAbort);
+      const blob = new Blob(chunks, { type: format.mime });
+      void cleanup().then(() => {
+        onProgress({ active: false, progress: 100, stage: 'Export ready!' });
+        resolve({
+          blob,
+          extension: format.ext,
+          mimeType: format.mime,
+          width,
+          height,
+          bitrateBps,
+        });
+      });
+    };
+
+    const duration = Math.max(0.1, mediaEl.duration || media.duration || 1);
+    const bitrateMbps = Math.round(bitrateBps / 1_000_000);
+    const modeLabel =
+      backgroundMode === 'greenscreen'
+        ? 'Green Screen Overlay'
+        : `${width}×${height} @ ${bitrateMbps} Mbps`;
+
+    const drawFrame = () => {
+      if (stopped) return;
+
+      const currentTime = mediaEl.currentTime;
+      const pct = Math.min(99, Math.max(3, Math.round((currentTime / duration) * 100)));
+      onProgress({
+        active: true,
+        progress: pct,
+        stage: `Rendering ${modeLabel} (${pct}%)...`,
+      });
+
+      if (backgroundMode === 'greenscreen') {
+        ctx.fillStyle = '#00FF00';
+        ctx.fillRect(0, 0, width, height);
+      } else if (media.kind === 'video') {
+        ctx.drawImage(mediaEl as HTMLVideoElement, 0, 0, width, height);
+      } else {
+        drawAudioPosterFrame(ctx, width, height, media.name, currentTime, duration);
+      }
+
+      const activeSegment = findActiveSegment(segments, currentTime);
+      if (activeSegment) {
+        drawStyledSinhalaCaption(ctx, width, height, activeSegment, currentTime, style);
+      }
+
+      if (!mediaEl.paused && !mediaEl.ended) {
+        rafId = requestAnimationFrame(drawFrame);
+      }
+    };
+
+    mediaEl.onended = () => {
+      if (recorder.state !== 'inactive') {
+        recorder.stop();
+      }
+    };
+
+    if (backgroundMode === 'greenscreen') {
+      ctx.fillStyle = '#00FF00';
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    onProgress({
+      active: true,
+      progress: 3,
+      stage: `Starting ${modeLabel} render...`,
+    });
+    if (audioCtx.state === 'suspended') {
+      void audioCtx.resume();
+    }
+    mediaEl.currentTime = 0;
+    recorder.start(250);
+    void mediaEl
+      .play()
+      .then(() => {
+        drawFrame();
+      })
+      .catch((err) => {
+        if (recorder.state !== 'inactive') recorder.stop();
+        void cleanup();
+        reject(new Error(`Playback failed during export: ${err instanceof Error ? err.message : String(err)}`));
+      });
+  });
+}
+
+export function computeCanvasFontSizePx(
+  fontSize: number,
+  width: number,
+  height: number
+): number {
+  const scaleFactor = Math.min(width, height) / 720;
+  return Math.max(1, Number((fontSize * scaleFactor).toFixed(2)));
+}
+
+export function computeCaptionCenter(
+  style: Pick<CaptionStyle, 'horizontalPosition' | 'verticalPosition'>,
+  width: number,
+  height: number
+): { x: number; y: number } {
+  return {
+    x: (style.horizontalPosition / 100) * width,
+    y: (style.verticalPosition / 100) * height,
+  };
+}
+function findActiveSegment(segments: CaptionSegment[], time: number): CaptionSegment | null {
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (time >= seg.start && time <= seg.end) {
+      return seg;
+    }
+  }
+  return null;
+}
+
+function drawAudioPosterFrame(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  title: string,
+  currentTime: number,
+  duration: number
+): void {
+  const grad = ctx.createLinearGradient(0, 0, width, height);
+  grad.addColorStop(0, '#09090b');
+  grad.addColorStop(0.5, '#111827');
+  grad.addColorStop(1, '#09090b');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle decorative badge
+  ctx.save();
+  ctx.fillStyle = 'rgba(250, 204, 21, 0.12)';
+  ctx.beginPath();
+  ctx.arc(width / 2, height * 0.34, 56, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#facc15';
+  ctx.font = '700 38px "Noto Sans Sinhala", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('සි', width / 2, height * 0.34);
+
+  ctx.fillStyle = '#a1a1aa';
+  ctx.font = '500 20px Inter, "Noto Sans Sinhala", sans-serif';
+  ctx.fillText(title.slice(0, 48), width / 2, height * 0.48);
+
+  // Progress bar
+  const barW = width * 0.5;
+  const barX = (width - barW) / 2;
+  const barY = height * 0.55;
+  ctx.fillStyle = 'rgba(255,255,255,0.12)';
+  ctx.fillRect(barX, barY, barW, 4);
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(barX, barY, barW * Math.min(1, currentTime / Math.max(0.1, duration)), 4);
+  ctx.restore();
+}
+
+function drawStyledSinhalaCaption(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  segment: CaptionSegment,
+  currentTime: number,
+  style: CaptionStyle
+): void {
+  const scaleFactor = Math.min(width, height) / 720;
+  const fontSizePx = computeCanvasFontSizePx(style.fontSize, width, height);
+  const lineHeight = fontSizePx * 1.42;
+  const maxTextWidth = width * 0.88;
+  const { x: centerX, y: centerY } = computeCaptionCenter(style, width, height);
+  const shadowBlurPx = style.textShadowBlur * scaleFactor;
+  const shadowOffsetYPx = Math.min(4, style.textShadowBlur * 0.25) * scaleFactor;
+  const outlinePx = style.textOutlineWidth * scaleFactor;
+  const neonGlowBlurPx = style.neonGlowBlur * scaleFactor;
+
+  ctx.save();
+  ctx.font = `${style.fontWeight} ${fontSizePx}px "${style.fontFamily}", "Noto Sans Sinhala", sans-serif`;
+  ctx.textBaseline = 'middle';
+
+  // Build visible words depending on preset
+  let displayWords: WordTiming[] =
+    segment.words.length > 0
+      ? segment.words
+      : [{ text: segment.text, start: segment.start, end: segment.end }];
+
+  let popScale = 1;
+  if (style.preset === 'pop') {
+    const activeIdx = Math.max(
+      0,
+      displayWords.findIndex((w) => currentTime >= w.start && currentTime <= w.end)
+    );
+    const groupIdx = Math.floor(activeIdx / 2);
+    const sliceStart = groupIdx * 2;
+    displayWords = displayWords.slice(sliceStart, sliceStart + 2);
+    const groupStart = displayWords[0]?.start ?? segment.start;
+    const elapsed = Math.max(0, currentTime - groupStart);
+    popScale = elapsed < 0.14 ? 0.84 + (elapsed / 0.14) * 0.22 : 1.0;
+  } else if (style.preset === 'typewriter') {
+    displayWords = displayWords.filter((w) => w.start <= currentTime + 0.04);
+    if (displayWords.length === 0) {
+      ctx.restore();
+      return;
+    }
+  }
+
+  // Wrap words into lines
+  const spaceW = ctx.measureText(' ').width;
+  const lines: Array<Array<{ word: WordTiming; width: number }>> = [];
+  let currentLine: Array<{ word: WordTiming; width: number }> = [];
+  let currentLineW = 0;
+
+  for (const w of displayWords) {
+    const wWidth = ctx.measureText(w.text).width;
+    const needed = currentLine.length === 0 ? wWidth : currentLineW + spaceW + wWidth;
+    if (needed > maxTextWidth && currentLine.length > 0) {
+      lines.push(currentLine);
+      currentLine = [{ word: w, width: wWidth }];
+      currentLineW = wWidth;
+    } else {
+      currentLine.push({ word: w, width: wWidth });
+      currentLineW = needed;
+    }
+  }
+  if (currentLine.length > 0) {
+    lines.push(currentLine);
+  }
+
+  const totalBlockH = lines.length * lineHeight;
+  const widestLineW = Math.max(
+    ...lines.map((line) => line.reduce((sum, item, idx) => sum + item.width + (idx > 0 ? spaceW : 0), 0))
+  );
+
+  // Apply pop scale centered around custom (X, Y) caption center
+  ctx.translate(centerX, centerY);
+  if (popScale !== 1) {
+    ctx.scale(popScale, popScale);
+  }
+
+  // Draw optional dark rounded box behind caption block scaled proportionally
+  if (style.showBackground) {
+    const padX = fontSizePx * 0.55;
+    const padY = fontSizePx * 0.3;
+    const boxW = widestLineW + padX * 2;
+    const boxH = totalBlockH + padY * 1.4;
+    ctx.fillStyle = 'rgba(9, 9, 11, 0.72)';
+    roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, Math.min(18, fontSizePx * 0.4));
+    ctx.fill();
+  }
+
+  ctx.textAlign = 'left';
+
+  lines.forEach((line, lineIdx) => {
+    const lineW = line.reduce((sum, item, idx) => sum + item.width + (idx > 0 ? spaceW : 0), 0);
+    let cursorX = -lineW / 2;
+    const lineY = -totalBlockH / 2 + lineHeight * (lineIdx + 0.5);
+
+    line.forEach(({ word, width: wordW }) => {
+      const isActive = currentTime >= word.start && currentTime <= word.end;
+
+      ctx.save();
+      if (style.preset === 'typewriter') {
+        const age = Math.max(0, currentTime - word.start);
+        ctx.globalAlpha = Math.min(1, age / 0.14);
+      }
+
+      const isKaraokeActive = style.preset === 'karaoke' && isActive;
+
+      if (isKaraokeActive) {
+        // Highlight pill behind spoken word (zero dark shadow/stroke on active pill text for crisp readability)
+        ctx.save();
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.fillStyle = style.highlightColor;
+        const pX = fontSizePx * 0.18;
+        const pY = fontSizePx * 0.12;
+        roundRect(
+          ctx,
+          cursorX - pX,
+          lineY - fontSizePx * 0.55 - pY,
+          wordW + pX * 2,
+          fontSizePx * 1.1 + pY * 2,
+          Math.min(8, fontSizePx * 0.25)
+        );
+        ctx.fill();
+        ctx.restore();
+
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.fillStyle = '#09090b';
+      } else if (style.preset === 'neon') {
+        ctx.fillStyle = isActive ? style.highlightColor : style.textColor;
+
+        if (shadowBlurPx > 0) {
+          ctx.save();
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
+          ctx.shadowBlur = shadowBlurPx;
+          ctx.shadowOffsetY = shadowOffsetYPx;
+          ctx.fillText(word.text, cursorX, lineY);
+          ctx.restore();
+        }
+
+        if (neonGlowBlurPx > 0) {
+          // Multi-layered bloom passes matching live CSS neon text-shadow
+          const bloomRadii = [
+            neonGlowBlurPx * 2.1,
+            neonGlowBlurPx,
+            Math.max(1, neonGlowBlurPx * 0.35),
+          ];
+          for (const radius of bloomRadii) {
+            ctx.save();
+            ctx.shadowColor = style.neonGlowColor;
+            ctx.shadowBlur = radius;
+            ctx.shadowOffsetY = 0;
+            ctx.fillText(word.text, cursorX, lineY);
+            ctx.restore();
+          }
+        }
+
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+
+        if (outlinePx > 0) {
+          ctx.lineJoin = 'round';
+          ctx.miterLimit = 2;
+          ctx.lineWidth = outlinePx * 2;
+          ctx.strokeStyle = '#000000';
+          ctx.strokeText(word.text, cursorX, lineY);
+        }
+      } else {
+        if (shadowBlurPx > 0) {
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
+          ctx.shadowBlur = shadowBlurPx;
+          ctx.shadowOffsetY = shadowOffsetYPx;
+        } else {
+          ctx.shadowColor = 'transparent';
+          ctx.shadowBlur = 0;
+          ctx.shadowOffsetY = 0;
+        }
+
+        ctx.fillStyle = style.preset === 'pop' && isActive ? style.highlightColor : style.textColor;
+
+        if (outlinePx > 0) {
+          ctx.lineJoin = 'round';
+          ctx.miterLimit = 2;
+          ctx.lineWidth = outlinePx * 2;
+          ctx.strokeStyle = '#000000';
+          ctx.strokeText(word.text, cursorX, lineY);
+        }
+      }
+
+      ctx.fillText(word.text, cursorX, lineY);
+      ctx.restore();
+
+      cursorX += wordW + spaceW;
+    });
+  });
+
+  ctx.restore();
+}
+
+function roundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}

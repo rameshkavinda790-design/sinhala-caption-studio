@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" fill="none">
+  <rect width="192" height="192" rx="40" fill="#09090B" />
+  <rect x="8" y="8" width="176" height="176" rx="34" stroke="url(#grad)" stroke-width="4" />
+  <path
+    d="M52 72C52 60.9543 60.9543 52 72 52H120C131.046 52 140 60.9543 140 72V106C140 117.046 131.046 126 120 126H96L70 144V126H72C60.9543 126 52 117.046 52 106V72Z"
+    fill="url(#grad)"
+    fill-opacity="0.16"
+    stroke="url(#grad)"
+    stroke-width="6"
+    stroke-linejoin="round"
+  />
+  <text
+    x="96"
+    y="101"
+    text-anchor="middle"
+    fill="#FACC15"
+    font-family="Noto Sans Sinhala, sans-serif"
+    font-size="40"
+    font-weight="800"
+  >
+    සි
+  </text>
+  <defs>
+    <linearGradient id="grad" x1="20" y1="20" x2="172" y2="172" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FACC15" />
+      <stop offset="1" stop-color="#10B981" />
+    </linearGradient>
+  </defs>
+</svg>

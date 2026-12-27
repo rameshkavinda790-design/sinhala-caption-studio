@@ -1,0 +1,257 @@
+import {
+  AlertCircle,
+  Download,
+  Film,
+  FileText,
+  Layers,
+  Loader2,
+  Square,
+} from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import type {
+  CaptionSegment,
+  CaptionStyle,
+  ExportBackgroundMode,
+  ExportProgressState,
+  ExportQuality,
+  MediaAsset,
+} from '../types/caption';
+import {
+  computeDynamicVideoBitrate,
+  computeExportDimensions,
+  exportBurnedInVideo,
+} from '../utils/canvasRenderer';
+import {
+  downloadAssFile,
+  downloadSrtFile,
+  downloadVttFile,
+} from '../utils/srtExporter';
+
+interface ExportPanelProps {
+  media: MediaAsset | null;
+  segments: CaptionSegment[];
+  style: CaptionStyle;
+}
+
+export function ExportPanel({ media, segments, style }: ExportPanelProps) {
+  const [quality, setQuality] = useState<ExportQuality>('original');
+  const [exportProgress, setExportProgress] = useState<ExportProgressState>({
+    active: false,
+    progress: 0,
+    stage: '',
+  });
+  const [exportError, setExportError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const hasCaptions = segments.some((s) => s.text.trim().length > 0);
+  const baseFilename = media?.name ?? 'sinhala-captions';
+
+  const targetSummary = useMemo(() => {
+    if (!media) return null;
+    if (media.kind === 'video' && media.width && media.height) {
+      const dims = computeExportDimensions(media.width, media.height, quality);
+      const mbps = Math.round(computeDynamicVideoBitrate(dims.width, dims.height) / 1_000_000);
+      return `${dims.width}×${dims.height} • ${mbps} Mbps`;
+    }
+    const audioDims =
+      quality === '1080p' ? { width: 1920, height: 1080 } : { width: 1280, height: 720 };
+    const mbps = Math.round(
+      computeDynamicVideoBitrate(audioDims.width, audioDims.height) / 1_000_000
+    );
+    return `${audioDims.width}×${audioDims.height} • ${mbps} Mbps`;
+  }, [media, quality]);
+
+  const assResolution = useMemo(() => {
+    if (media?.kind === 'video' && media.width && media.height) {
+      return { width: media.width, height: media.height };
+    }
+    return { width: 1280, height: 720 };
+  }, [media]);
+
+  const runVideoExport = async (backgroundMode: ExportBackgroundMode) => {
+    if (!media) return;
+    setExportError(null);
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      const result = await exportBurnedInVideo(
+        media,
+        segments,
+        style,
+        setExportProgress,
+        controller.signal,
+        { quality, backgroundMode }
+      );
+
+      const url = URL.createObjectURL(result.blob);
+      const baseName = media.name.replace(/\.[^/.]+$/, '') || 'sinhala-captioned';
+      const suffix =
+        backgroundMode === 'greenscreen' ? 'captions-greenscreen' : 'captioned';
+
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${baseName}-${suffix}.${result.extension}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') {
+        setExportError(err instanceof Error ? err.message : 'Video export failed.');
+      }
+      setExportProgress({ active: false, progress: 0, stage: '' });
+    } finally {
+      abortRef.current = null;
+    }
+  };
+
+  const handleCancelExport = () => {
+    abortRef.current?.abort();
+  };
+
+  return (
+    <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 sm:p-5">
+      <div className="mb-3.5 flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+            <Download className="h-4 w-4 text-emerald-400" />
+            <span>Export Subtitles &amp; Video</span>
+          </h2>
+          <p className="mt-0.5 text-xs text-zinc-400">
+            Export <code className="text-zinc-300">.SRT</code>, <code className="text-zinc-300">.VTT</code>, <code className="text-zinc-300">.ASS</code>, burned-in video, or Green Screen overlay.
+          </p>
+        </div>
+
+        {/* Quality Selector */}
+        <div className="flex flex-col items-end gap-1">
+          <select
+            aria-label="Export video resolution quality"
+            disabled={exportProgress.active}
+            value={quality}
+            onChange={(e) => setQuality(e.target.value as ExportQuality)}
+            className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs font-medium text-zinc-100 focus:border-emerald-400 focus:outline-none disabled:opacity-50"
+          >
+            <option value="original">Original Resolution (Native / 2K / 4K)</option>
+            <option value="1080p">1080p Fast (Low RAM)</option>
+          </select>
+          {targetSummary && (
+            <span className="font-mono text-[10px] text-zinc-400">{targetSummary}</span>
+          )}
+        </div>
+      </div>
+
+      <div className="space-y-2.5">
+        {/* Subtitle file formats: .SRT, .VTT, .ASS */}
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            disabled={!hasCaptions || exportProgress.active}
+            onClick={() => {
+              setExportError(null);
+              downloadSrtFile(segments, baseFilename);
+            }}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800 px-3 py-2 text-xs font-bold text-zinc-100 transition hover:border-accent/50 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <FileText className="h-3.5 w-3.5 text-accent" />
+            <span>.SRT</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!hasCaptions || exportProgress.active}
+            onClick={() => {
+              setExportError(null);
+              downloadVttFile(segments, baseFilename);
+            }}
+            title="WebVTT subtitle format for YouTube & web players"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800 px-3 py-2 text-xs font-bold text-zinc-100 transition hover:border-accent/50 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <FileText className="h-3.5 w-3.5 text-sky-400" />
+            <span>.VTT</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!hasCaptions || exportProgress.active}
+            onClick={() => {
+              setExportError(null);
+              downloadAssFile(segments, baseFilename, style, assResolution);
+            }}
+            title="Styled Advanced SubStation Alpha (.ass) for FFmpeg / VLC / editors"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800 px-3 py-2 text-xs font-bold text-zinc-100 transition hover:border-accent/50 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <FileText className="h-3.5 w-3.5 text-purple-400" />
+            <span>.ASS</span>
+          </button>
+        </div>
+
+        {exportProgress.active ? (
+          <button
+            type="button"
+            onClick={handleCancelExport}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-red-500/40 bg-red-500/15 px-4 py-2.5 text-xs font-bold text-red-200 transition hover:bg-red-500/25"
+          >
+            <Square className="h-3.5 w-3.5 fill-current" />
+            <span>Cancel Render</span>
+          </button>
+        ) : (
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <button
+              type="button"
+              disabled={!media || !hasCaptions}
+              onClick={() => void runVideoExport('video')}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-400 px-4 py-2.5 text-xs font-bold text-zinc-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Film className="h-4 w-4 shrink-0" />
+              <span>Export Burned-In Video</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!media || !hasCaptions}
+              onClick={() => void runVideoExport('greenscreen')}
+              title="Export animated captions on solid #00FF00 green screen for lossless overlay in CapCut or Premiere Pro"
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-400/40 bg-emerald-500/10 px-4 py-2.5 text-xs font-bold text-emerald-300 transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Layers className="h-4 w-4 shrink-0 text-[#00FF00]" />
+              <span>Green Screen Overlay</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      <p className="mt-2.5 text-[11px] text-zinc-500">
+        Pro tip: Drop the <span className="text-emerald-300">Green Screen Overlay</span> onto your original 2K/4K timeline in CapCut or Premiere Pro and key out <code className="text-zinc-400">#00FF00</code> for zero quality loss.
+      </p>
+
+      {exportProgress.active && (
+        <div className="mt-3 space-y-1.5 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
+          <div className="flex items-center justify-between text-xs">
+            <span className="flex items-center gap-1.5 text-zinc-200">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+              <span>{exportProgress.stage}</span>
+            </span>
+            <span className="font-mono text-emerald-300">{exportProgress.progress}%</span>
+          </div>
+          <div className="h-2 overflow-hidden rounded-full bg-zinc-800">
+            <div
+              className="h-full rounded-full bg-emerald-400 transition-all duration-200"
+              style={{ width: `${Math.min(100, Math.max(3, exportProgress.progress))}%` }}
+            />
+          </div>
+          <p className="text-[11px] text-zinc-500">
+            Keep this tab visible while <code className="text-zinc-400">&lt;canvas&gt; + MediaRecorder</code> encodes in real time.
+          </p>
+        </div>
+      )}
+
+      {exportError && (
+        <div className="mt-3 flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+          <span>{exportError}</span>
+        </div>
+      )}
+    </section>
+  );
+}

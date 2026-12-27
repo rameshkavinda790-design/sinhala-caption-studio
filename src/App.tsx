@@ -1,0 +1,316 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { EnginePanel } from './components/EnginePanel';
+import { ExportPanel } from './components/ExportPanel';
+import { Header } from './components/Header';
+import { SinhalaApiGuideModal } from './components/SinhalaApiGuideModal';
+import { StyleControls } from './components/StyleControls';
+import { SubtitleEditor } from './components/SubtitleEditor';
+import { UploadZone } from './components/UploadZone';
+import { VideoPreview } from './components/VideoPreview';
+import {
+  loadSavedGeminiKey,
+  saveGeminiKey,
+  transcribeWithGemini,
+} from './services/geminiTranscribe';
+import { transcribeWithWhisper } from './services/whisperClient';
+import type {
+  AccentThemeId,
+  CaptionSegment,
+  CaptionStyle,
+  EngineMode,
+  MediaAsset,
+  WhisperModelId,
+  WhisperProgressState,
+} from './types/caption';
+import { extractMono16kAudio } from './utils/audioExtractor';
+import { regroupSegmentsByWordsPerLine } from './utils/captionGrouper';
+import { downloadSrtFile } from './utils/srtExporter';
+import { loadSavedCaptionStyle, saveCaptionStyle } from './utils/styleStorage';
+import {
+  applyAccentTheme,
+  loadSavedAccentTheme,
+  saveAccentTheme,
+} from './utils/themeStorage';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+export function App() {
+  const [accentTheme, setAccentTheme] = useState<AccentThemeId>(() => loadSavedAccentTheme());
+  const [engine, setEngine] = useState<EngineMode>('gemini');
+  const [apiKey, setApiKey] = useState<string>(() => loadSavedGeminiKey());
+  const [guideOpen, setGuideOpen] = useState(false);
+
+  const [whisperModel, setWhisperModel] = useState<WhisperModelId>(
+    'onnx-community/whisper-small'
+  );
+  const [whisperProgress, setWhisperProgress] = useState<WhisperProgressState>({
+    phase: 'idle',
+    progress: 0,
+    message: '',
+  });
+
+  const [media, setMedia] = useState<MediaAsset | null>(null);
+  const [segments, setSegments] = useState<CaptionSegment[]>([]);
+  const [globalOffsetSec, setGlobalOffsetSec] = useState(0);
+  const [style, setStyle] = useState<CaptionStyle>(() => loadSavedCaptionStyle());
+
+  useEffect(() => {
+    applyAccentTheme(accentTheme);
+    saveAccentTheme(accentTheme);
+  }, [accentTheme]);
+
+  useEffect(() => {
+    saveCaptionStyle(style);
+  }, [style]);
+
+  const handleStyleChange = useCallback(
+    (next: CaptionStyle) => {
+      if (next.wordsPerLine !== style.wordsPerLine && segments.length > 0) {
+        setSegments((prev) => regroupSegmentsByWordsPerLine(prev, next.wordsPerLine));
+      }
+      setStyle(next);
+    },
+    [segments.length, style.wordsPerLine]
+  );
+
+  const [currentTime, setCurrentTime] = useState(0);
+  const [seekTarget, setSeekTarget] = useState<number | null>(null);
+
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [transcribeStatus, setTranscribeStatus] = useState('');
+  const [transcribePercent, setTranscribePercent] = useState(0);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
+
+  // Revoke previous Blob URL whenever media changes or unmounts to protect 8GB RAM
+  useEffect(() => {
+    return () => {
+      if (media?.objectUrl) {
+        URL.revokeObjectURL(media.objectUrl);
+      }
+    };
+  }, [media]);
+
+  const handleInstallPwa = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    await installPrompt.userChoice;
+    setInstallPrompt(null);
+  };
+
+  const handleFileSelected = useCallback((file: File) => {
+    setErrorMessage(null);
+    const isVideo =
+      file.type.startsWith('video/') || /\.(mp4|webm|mov|mkv)$/i.test(file.name);
+    const objectUrl = URL.createObjectURL(file);
+
+    const probe = document.createElement(isVideo ? 'video' : 'audio');
+    probe.preload = 'metadata';
+    probe.src = objectUrl;
+    probe.onloadedmetadata = () => {
+      const videoProbe = isVideo ? (probe as HTMLVideoElement) : null;
+      setMedia({
+        file,
+        name: file.name,
+        sizeBytes: file.size,
+        kind: isVideo ? 'video' : 'audio',
+        objectUrl,
+        duration: Number.isFinite(probe.duration) ? probe.duration : 0,
+        width: videoProbe?.videoWidth || undefined,
+        height: videoProbe?.videoHeight || undefined,
+      });
+    };
+    probe.onerror = () => {
+      setMedia({
+        file,
+        name: file.name,
+        sizeBytes: file.size,
+        kind: isVideo ? 'video' : 'audio',
+        objectUrl,
+        duration: 0,
+      });
+    };
+
+    setSegments([]);
+    setGlobalOffsetSec(0);
+    setCurrentTime(0);
+    setSeekTarget(0);
+  }, []);
+
+  const handleClearMedia = () => {
+    setMedia(null);
+    setSegments([]);
+    setGlobalOffsetSec(0);
+    setCurrentTime(0);
+    setErrorMessage(null);
+  };
+
+  const handleStartTranscribe = async () => {
+    if (!media) return;
+    setErrorMessage(null);
+    setIsTranscribing(true);
+    setTranscribePercent(5);
+    setTranscribeStatus('Extracting audio track locally...');
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    try {
+      const extracted = await extractMono16kAudio(media.file, (msg) => {
+        setTranscribeStatus(msg);
+      });
+
+      if (controller.signal.aborted) return;
+
+      if (engine === 'gemini') {
+        saveGeminiKey(apiKey);
+        const result = await transcribeWithGemini(
+          apiKey,
+          extracted.samples,
+          extracted.sampleRate,
+          (status, pct) => {
+            setTranscribeStatus(status);
+            setTranscribePercent(pct);
+          },
+          controller.signal
+        );
+        setSegments(regroupSegmentsByWordsPerLine(result, style.wordsPerLine));
+        setGlobalOffsetSec(0);
+      } else {
+        setTranscribePercent(15);
+        setTranscribeStatus('Initializing In-Browser Whisper (Sinhala)...');
+        const { segments: result } = await transcribeWithWhisper(
+          whisperModel,
+          extracted.samples,
+          (wp) => {
+            setWhisperProgress(wp);
+            setTranscribeStatus(wp.message);
+            if (wp.phase === 'downloading') {
+              setTranscribePercent(Math.max(15, Math.round(wp.progress * 0.7)));
+            } else if (wp.phase === 'transcribing') {
+              setTranscribePercent(82);
+            } else if (wp.phase === 'ready') {
+              setTranscribePercent(100);
+            }
+          },
+          controller.signal
+        );
+        setSegments(regroupSegmentsByWordsPerLine(result, style.wordsPerLine));
+        setGlobalOffsetSec(0);
+      }
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') {
+        setErrorMessage(
+          err instanceof Error ? err.message : 'Transcription failed. Please try again.'
+        );
+      }
+    } finally {
+      abortControllerRef.current = null;
+      setIsTranscribing(false);
+    }
+  };
+
+  const handleCancelTranscribe = () => {
+    abortControllerRef.current?.abort();
+    setIsTranscribing(false);
+    setTranscribeStatus('');
+  };
+
+  return (
+    <div className="min-h-screen bg-zinc-950 text-zinc-100">
+      <Header
+        engine={engine}
+        onEngineChange={(next) => {
+          setEngine(next);
+          setErrorMessage(null);
+        }}
+        accentTheme={accentTheme}
+        onAccentThemeChange={setAccentTheme}
+        canInstallPwa={Boolean(installPrompt)}
+        onInstallPwa={handleInstallPwa}
+      />
+
+      <main className="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:px-6">
+        <UploadZone
+          media={media}
+          onFileSelected={handleFileSelected}
+          onClearMedia={handleClearMedia}
+          disabled={isTranscribing}
+        />
+
+        <EnginePanel
+          engine={engine}
+          apiKey={apiKey}
+          onApiKeyChange={setApiKey}
+          onSaveApiKey={() => saveGeminiKey(apiKey)}
+          onOpenGuide={() => setGuideOpen(true)}
+          whisperModel={whisperModel}
+          onWhisperModelChange={setWhisperModel}
+          whisperProgress={whisperProgress}
+          hasMedia={Boolean(media)}
+          isTranscribing={isTranscribing}
+          transcribeStatus={transcribeStatus}
+          transcribePercent={transcribePercent}
+          errorMessage={errorMessage}
+          onStartTranscribe={handleStartTranscribe}
+          onCancelTranscribe={handleCancelTranscribe}
+        />
+
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          {/* Left column: Live preview + style controls */}
+          <div className="space-y-5 lg:col-span-7">
+            <VideoPreview
+              media={media}
+              segments={segments}
+              style={style}
+              onPositionChange={(horizontalPosition, verticalPosition) =>
+                setStyle((prev) => ({ ...prev, horizontalPosition, verticalPosition }))
+              }
+              onQuickExportSrt={() =>
+                downloadSrtFile(segments, media?.name ?? 'sinhala-captions')
+              }
+              currentTime={currentTime}
+              onTimeUpdate={setCurrentTime}
+              seekTarget={seekTarget}
+              onSeekHandled={() => setSeekTarget(null)}
+            />
+
+            <StyleControls style={style} onChange={handleStyleChange} />
+          </div>
+
+          {/* Right column: Inline Sinhala subtitle editor + export */}
+          <div className="space-y-5 lg:col-span-5">
+            <SubtitleEditor
+              segments={segments}
+              currentTime={currentTime}
+              globalOffsetSec={globalOffsetSec}
+              onChangeGlobalOffset={setGlobalOffsetSec}
+              onChangeSegments={setSegments}
+              onSeekTo={(t) => setSeekTarget(t)}
+            />
+
+            <ExportPanel media={media} segments={segments} style={style} />
+          </div>
+        </div>
+      </main>
+
+      <SinhalaApiGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+    </div>
+  );
+}
+
+export default App;
