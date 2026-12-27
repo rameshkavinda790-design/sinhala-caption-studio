@@ -275,12 +275,19 @@ describe('VTT & ASS exporters', () => {
 
     const ass = generateAssContent(
       segs,
-      { ...DEFAULT_CAPTION_STYLE, horizontalPosition: 25, verticalPosition: 80 },
+      {
+        ...DEFAULT_CAPTION_STYLE,
+        textColor: '#38BDF8',
+        highlightColor: '#F472B6',
+        horizontalPosition: 25,
+        verticalPosition: 80,
+      },
       { width: 1080, height: 1920 }
     );
     expect(ass).toContain('PlayResX: 1080');
     expect(ass).toContain('PlayResY: 1920');
     expect(ass).toContain('SinhalaDefault,Noto Sans Sinhala');
+    expect(ass).toContain('&H00B672F4,&H00F8BD38');
     expect(ass).toContain('{\\an5\\pos(270,1536)}');
     expect(ass).toContain('{\\k60}හෙලෝ {\\k70}සිංහල');
   });

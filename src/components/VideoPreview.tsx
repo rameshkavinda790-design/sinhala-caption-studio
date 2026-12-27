@@ -546,6 +546,7 @@ function DraggableCaptionOverlay({
               className="animate-word-fade inline-block"
               style={{
                 ...outlineStrokeStyle,
+                color: style.textColor,
                 textShadow: readabilityShadow,
               }}
             >

@@ -1,5 +1,5 @@
 import { BookmarkPlus, Move, Palette, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   AnimationPreset,
   CaptionStyle,
@@ -38,7 +38,22 @@ const FONT_WEIGHTS: Array<{ value: FontWeightValue; label: string }> = [
   { value: 800, label: 'Extra Bold (800)' },
 ];
 
-const HIGHLIGHT_SWATCHES = ['#FACC15', '#34D399', '#38BDF8', '#F472B6', '#FB923C'];
+const TEXT_COLOR_SWATCHES: Array<{ hex: string; name: string }> = [
+  { hex: '#FFFFFF', name: 'Pure White' },
+  { hex: '#FEF08A', name: 'Soft Cream' },
+  { hex: '#FACC15', name: 'Amber Gold' },
+  { hex: '#38BDF8', name: 'Sky Cyan' },
+  { hex: '#34D399', name: 'Mint Green' },
+  { hex: '#09090B', name: 'Matte Black' },
+];
+
+const HIGHLIGHT_SWATCHES: Array<{ hex: string; name: string }> = [
+  { hex: '#FACC15', name: 'Yellow' },
+  { hex: '#34D399', name: 'Emerald' },
+  { hex: '#38BDF8', name: 'Sky Blue' },
+  { hex: '#F472B6', name: 'Pink' },
+  { hex: '#FB923C', name: 'Orange' },
+];
 
 const NEON_GLOW_SWATCHES: Array<{ hex: string; name: string }> = [
   { hex: '#00F5FF', name: 'Neon Cyan' },
@@ -510,44 +525,24 @@ export function StyleControls({ style, onChange }: StyleControlsProps) {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <div className="flex items-center gap-3">
-            <label className="flex items-center gap-2 text-xs text-zinc-300">
-              <span>Text</span>
-              <input
-                type="color"
-                value={style.textColor}
-                onChange={(e) => update('textColor', e.target.value)}
-                className="h-7 w-9 cursor-pointer rounded border border-zinc-700 bg-zinc-950 p-0.5"
-              />
-            </label>
+        {/* Normal Text Color & Highlight Color Pickers */}
+        <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+          <ColorControl
+            label="Normal Text Color"
+            value={style.textColor}
+            swatches={TEXT_COLOR_SWATCHES}
+            onChange={(hex) => update('textColor', hex)}
+          />
 
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs text-zinc-300">Highlight</span>
-              {HIGHLIGHT_SWATCHES.map((hex) => (
-                <button
-                  key={hex}
-                  type="button"
-                  aria-label={`Highlight color ${hex}`}
-                  onClick={() => update('highlightColor', hex)}
-                  className={`h-5 w-5 rounded-full border transition ${
-                    style.highlightColor.toLowerCase() === hex.toLowerCase()
-                      ? 'scale-110 border-white ring-2 ring-white/30'
-                      : 'border-zinc-700'
-                  }`}
-                  style={{ backgroundColor: hex }}
-                />
-              ))}
-              <input
-                type="color"
-                aria-label="Custom highlight color"
-                value={style.highlightColor}
-                onChange={(e) => update('highlightColor', e.target.value)}
-                className="h-6 w-7 cursor-pointer rounded border border-zinc-700 bg-zinc-950 p-0.5"
-              />
-            </div>
-          </div>
+          <ColorControl
+            label="Highlight Color"
+            value={style.highlightColor}
+            swatches={HIGHLIGHT_SWATCHES}
+            onChange={(hex) => update('highlightColor', hex)}
+          />
+        </div>
 
+        <div className="flex justify-end">
           <button
             type="button"
             role="switch"
@@ -567,5 +562,75 @@ export function StyleControls({ style, onChange }: StyleControlsProps) {
         </div>
       </div>
     </section>
+  );
+}
+
+interface ColorControlProps {
+  label: string;
+  value: string;
+  swatches: Array<{ hex: string; name: string }>;
+  onChange: (hex: string) => void;
+}
+
+function ColorControl({ label, value, swatches, onChange }: ColorControlProps) {
+  const [hexDraft, setHexDraft] = useState(value.toUpperCase());
+
+  useEffect(() => {
+    setHexDraft(value.toUpperCase());
+  }, [value]);
+
+  const handleHexChange = (raw: string) => {
+    const cleaned = raw.startsWith('#') ? raw : `#${raw}`;
+    setHexDraft(cleaned.toUpperCase());
+    if (/^#[0-9A-Fa-f]{6}$/.test(cleaned)) {
+      onChange(cleaned.toUpperCase());
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/50 p-3">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-zinc-300">{label}</span>
+        <div className="flex items-center gap-1.5">
+          <input
+            type="color"
+            aria-label={`${label} swatch picker`}
+            value={value}
+            onChange={(e) => onChange(e.target.value.toUpperCase())}
+            className="h-6 w-7 cursor-pointer rounded border border-zinc-700 bg-zinc-950 p-0.5"
+          />
+          <input
+            type="text"
+            aria-label={`${label} hex code`}
+            maxLength={7}
+            value={hexDraft}
+            onChange={(e) => handleHexChange(e.target.value)}
+            onBlur={() => setHexDraft(value.toUpperCase())}
+            className="w-[4.6rem] rounded-md border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 font-mono text-[11px] uppercase text-zinc-100 focus:border-accent focus:outline-none"
+          />
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        {swatches.map((swatch) => {
+          const selected = value.toLowerCase() === swatch.hex.toLowerCase();
+          return (
+            <button
+              key={swatch.hex}
+              type="button"
+              title={`${swatch.name} (${swatch.hex})`}
+              aria-label={`${label}: ${swatch.name} (${swatch.hex})`}
+              onClick={() => onChange(swatch.hex)}
+              className={`h-5 w-5 rounded-full border transition ${
+                selected
+                  ? 'scale-110 border-white ring-2 ring-white/35'
+                  : 'border-zinc-700 hover:scale-105'
+              }`}
+              style={{ backgroundColor: swatch.hex }}
+            />
+          );
+        })}
+      </div>
+    </div>
   );
 }
