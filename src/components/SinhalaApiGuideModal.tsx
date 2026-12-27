@@ -81,19 +81,19 @@ export function SinhalaApiGuideModal({ open, onClose }: SinhalaApiGuideModalProp
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="sinhala-guide-title"
       onClick={handleClose}
     >
       <div
-        className="relative flex max-h-[90vh] w-full max-w-lg flex-col overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-900 text-zinc-100 shadow-2xl"
+        className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 text-zinc-100 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Sticky Modal Header so Close button stays reachable while scrolling on mobile */}
-        <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-zinc-800/90 bg-zinc-900/95 px-5 py-4 backdrop-blur-md sm:px-6">
-          <div>
+        {/* Fixed Non-Scrolling Modal Header */}
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-zinc-800 bg-zinc-900 p-4">
+          <div className="min-w-0">
             <h2
               id="sinhala-guide-title"
               className="text-base font-bold text-accent-light sm:text-lg"
@@ -109,7 +109,7 @@ export function SinhalaApiGuideModal({ open, onClose }: SinhalaApiGuideModalProp
             type="button"
             onClick={handleClose}
             aria-label="වසන්න (Close guide)"
-            className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-800/90 px-2.5 py-1.5 text-xs font-semibold text-zinc-200 transition hover:border-accent/50 hover:bg-zinc-700 hover:text-zinc-100"
+            className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs font-semibold text-zinc-200 transition hover:border-accent/50 hover:bg-zinc-700 hover:text-zinc-100"
             style={{ fontFamily: '"Noto Sans Sinhala", sans-serif' }}
           >
             <X className="h-4 w-4" />
@@ -117,8 +117,8 @@ export function SinhalaApiGuideModal({ open, onClose }: SinhalaApiGuideModalProp
           </button>
         </div>
 
-        {/* Scrollable Content */}
-        <div className="space-y-4 px-5 py-4 sm:px-6">
+        {/* Scrollable Middle Body */}
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
           <ol
             className="space-y-3 text-sm leading-relaxed text-zinc-200"
             style={{ fontFamily: '"Noto Sans Sinhala", sans-serif' }}
@@ -180,18 +180,19 @@ export function SinhalaApiGuideModal({ open, onClose }: SinhalaApiGuideModalProp
               සටහන: Free-tier භාවිතයේදී Google විසින් සේවා වැඩිදියුණු කිරීම සඳහා audio දත්ත භාවිතා කළ හැකි බැවින්, මෙය YouTube / TikTok / Reels වැනි public content සඳහා වඩාත් සුදුසුයි.
             </p>
           </div>
+        </div>
 
-          <div className="pt-1">
-            <button
-              type="button"
-              onClick={handleClose}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-xs font-bold text-zinc-100 transition hover:border-accent/50 hover:bg-zinc-700"
-              style={{ fontFamily: '"Noto Sans Sinhala", sans-serif' }}
-            >
-              <ArrowLeft className="h-4 w-4 shrink-0" />
-              <span>ආපසු යන්න / වසන්න (Back to Home)</span>
-            </button>
-          </div>
+        {/* Fixed Non-Scrolling Modal Footer */}
+        <div className="shrink-0 border-t border-zinc-800 bg-zinc-900 p-4">
+          <button
+            type="button"
+            onClick={handleClose}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-xs font-bold text-zinc-100 transition hover:border-accent/50 hover:bg-zinc-700"
+            style={{ fontFamily: '"Noto Sans Sinhala", sans-serif' }}
+          >
+            <ArrowLeft className="h-4 w-4 shrink-0" />
+            <span>හරි, තේරුණා / වසන්න (Got it)</span>
+          </button>
         </div>
       </div>
     </div>
