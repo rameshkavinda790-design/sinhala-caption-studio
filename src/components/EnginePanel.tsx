@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   HelpCircle,
+  Info,
   KeyRound,
   Loader2,
   Play,
@@ -96,6 +97,19 @@ export function EnginePanel({
               <HelpCircle className="h-3.5 w-3.5 shrink-0" />
               <span>නොමිලේ API Key එකක් ගන්නේ කොහොමද? (Help)</span>
             </button>
+          </div>
+
+          <div
+            className="flex items-start gap-2 rounded-xl border border-accent/25 bg-accent/5 px-3 py-2 text-xs leading-relaxed text-zinc-200"
+            style={{ fontFamily: '"Noto Sans Sinhala", sans-serif' }}
+          >
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
+            <span>
+              Gemini Transcribe 1 මාදිලිය භාවිතා කිරීමට නොමිලේ ලබාගන්නා API Key එකක් අවශ්‍ය වේ.{' '}
+              <span className="text-zinc-400">
+                (Key එකක් නැතුව භාවිතා කිරීමට Offline Whisper mode එක තෝරන්න.)
+              </span>
+            </span>
           </div>
 
           <div className="flex flex-col gap-2 sm:flex-row">
