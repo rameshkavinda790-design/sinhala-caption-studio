@@ -1,6 +1,7 @@
 import {
   AlertCircle,
   CheckCircle2,
+  ClipboardPaste,
   Cpu,
   Eye,
   EyeOff,
@@ -17,7 +18,7 @@ import type {
   WhisperModelId,
   WhisperProgressState,
 } from '../types/caption';
-import { testGeminiApiKey } from '../services/geminiTranscribe';
+import { readClipboardApiKey, testGeminiApiKey } from '../services/geminiTranscribe';
 
 interface EnginePanelProps {
   engine: EngineMode;
@@ -71,6 +72,16 @@ export function EnginePanel({
     onSaveApiKey();
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2000);
+  };
+
+  const handlePasteKey = async () => {
+    const res = await readClipboardApiKey();
+    if (res.ok && res.key) {
+      onApiKeyChange(res.key);
+      setKeyStatus({ ok: true, message: res.message });
+    } else {
+      setKeyStatus({ ok: false, message: res.message });
+    }
   };
 
   return (
@@ -135,7 +146,16 @@ export function EnginePanel({
               </button>
             </div>
 
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void handlePasteKey()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-accent/40 bg-accent/10 px-3 py-2 text-xs font-semibold text-accent-light transition hover:bg-accent/20"
+              >
+                <ClipboardPaste className="h-3.5 w-3.5" />
+                <span>Paste Key</span>
+              </button>
+
               <button
                 type="button"
                 onClick={handleSave}

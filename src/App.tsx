@@ -256,7 +256,10 @@ export function App() {
         <EnginePanel
           engine={engine}
           apiKey={apiKey}
-          onApiKeyChange={setApiKey}
+          onApiKeyChange={(nextKey) => {
+            setApiKey(nextKey);
+            saveGeminiKey(nextKey);
+          }}
           onSaveApiKey={() => saveGeminiKey(apiKey)}
           onOpenGuide={() => setGuideOpen(true)}
           whisperModel={whisperModel}
@@ -332,7 +335,14 @@ export function App() {
         </div>
       </footer>
 
-      <SinhalaApiGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+      <SinhalaApiGuideModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        onPasteApiKey={(pasted) => {
+          setApiKey(pasted);
+          saveGeminiKey(pasted);
+        }}
+      />
     </div>
   );
 }

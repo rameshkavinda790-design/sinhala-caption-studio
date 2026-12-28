@@ -39,6 +39,35 @@ export function clearGeminiKey(): void {
   }
 }
 
+export async function readClipboardApiKey(): Promise<{
+  ok: boolean;
+  key?: string;
+  message: string;
+}> {
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+    return {
+      ok: false,
+      message: 'Clipboard paste not supported here — please paste manually into the box.',
+    };
+  }
+
+  try {
+    const pasted = (await navigator.clipboard.readText()).trim();
+    if (!pasted) {
+      return {
+        ok: false,
+        message: 'Clipboard is empty — copy your API key in Google AI Studio first.',
+      };
+    }
+    return { ok: true, key: pasted, message: 'API key pasted & saved!' };
+  } catch {
+    return {
+      ok: false,
+      message: 'Clipboard permission blocked — please long-press or Ctrl+V in the key box.',
+    };
+  }
+}
+
 /**
  * Verifies the user's Gemini API key directly against Google's Gemini API.
  */
