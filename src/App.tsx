@@ -1,3 +1,4 @@
+import { MessageSquare } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { EnginePanel } from './components/EnginePanel';
 import { ExportPanel } from './components/ExportPanel';
@@ -231,7 +232,7 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100">
+    <div className="flex min-h-screen flex-col bg-zinc-950 text-zinc-100">
       <Header
         engine={engine}
         onEngineChange={(next) => {
@@ -244,7 +245,7 @@ export function App() {
         onInstallPwa={handleInstallPwa}
       />
 
-      <main className="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:px-6">
+      <main className="mx-auto w-full max-w-7xl flex-1 space-y-5 px-4 py-5 sm:px-6">
         <UploadZone
           media={media}
           onFileSelected={handleFileSelected}
@@ -307,6 +308,29 @@ export function App() {
           </div>
         </div>
       </main>
+
+      <footer className="border-t border-zinc-800/80 bg-zinc-950/90">
+        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-4 py-4 text-xs text-zinc-500 sm:flex-row sm:px-6">
+          <p className="text-center sm:text-left">
+            Sinhala Caption Studio — 100% Client-Side • Zero Server Cost
+          </p>
+
+          <button
+            type="button"
+            data-tally-open="peGxMP"
+            data-tally-layout="modal"
+            data-tally-width="400"
+            data-tally-auto-close="2000"
+            data-tally-hide-title="1"
+            data-tally-overlay="1"
+            style={{ fontFamily: '"Noto Sans Sinhala", sans-serif' }}
+            className="inline-flex items-center gap-2 rounded-xl border border-zinc-700/80 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-accent/50 hover:bg-zinc-800 hover:text-accent-light"
+          >
+            <MessageSquare className="h-3.5 w-3.5 text-accent" />
+            <span>අදහස් / Feedback</span>
+          </button>
+        </div>
+      </footer>
 
       <SinhalaApiGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
     </div>
