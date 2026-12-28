@@ -8,6 +8,7 @@ import type {
   WordTiming,
 } from '../types/caption';
 import { computeLyricMotion, getTypewriterWordReveal } from './captionAnimations';
+import { unicodeToFM } from './unicodeToFM';
 
 export interface BurnInResult {
   blob: Blob;
@@ -113,12 +114,22 @@ export async function exportBurnedInVideo(
   const backgroundMode: ExportBackgroundMode = options.backgroundMode ?? 'video';
 
   if (typeof document !== 'undefined' && 'fonts' in document) {
+    const isCustomFont = style.fontFamily.startsWith('CustomSinhala_');
     onProgress({
       active: true,
       progress: 2,
-      stage: `Loading "${style.fontFamily}" Sinhala font...`,
+      stage: isCustomFont
+        ? 'Loading custom Sinhala font...'
+        : `Loading "${style.fontFamily}" Sinhala font...`,
     });
-    if (!style.fontFamily.startsWith('CustomSinhala_')) {
+    if (isCustomFont) {
+      for (const face of document.fonts) {
+        const normalized = face.family.replace(/^["']|["']$/g, '');
+        if (normalized === style.fontFamily) {
+          await face.load().catch(() => {});
+        }
+      }
+    } else {
       const sampleText =
         segments
           .slice(0, 3)
@@ -461,6 +472,11 @@ function drawStyledSinhalaCaption(
       ctx.restore();
       return;
     }
+  }
+
+  // Convert Unicode Sinhala -> FM Legacy ASCII strictly at render/measurement time
+  if (style.legacyFmFont) {
+    displayWords = displayWords.map((w) => ({ ...w, text: unicodeToFM(w.text) }));
   }
 
   const motion = computeLyricMotion(

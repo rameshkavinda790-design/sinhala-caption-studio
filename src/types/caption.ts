@@ -54,6 +54,7 @@ export interface CaptionSegment {
 export interface CaptionStyle {
   preset: AnimationPreset;
   fontFamily: SinhalaFont;
+  legacyFmFont: boolean;      // Convert Unicode Sinhala -> FM/Isi ASCII at render time only
   fontWeight: FontWeightValue;
   fontSize: number;           // px at reference 720p preview/export scale (5..64)
   textColor: string;          // hex color

@@ -27,11 +27,34 @@ function openFontDb(): Promise<IDBDatabase> {
   });
 }
 
+function readFileAsArrayBuffer(file: File): Promise<ArrayBuffer> {
+  if (typeof file.arrayBuffer === 'function') {
+    return file.arrayBuffer();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Could not read font file bytes.'));
+      }
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read font file.'));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
 async function addFontFaceToDocument(family: string, buffer: ArrayBuffer): Promise<void> {
   if (typeof FontFace === 'undefined' || typeof document === 'undefined') return;
   const face = new FontFace(family, buffer);
-  const loaded = await face.load();
-  document.fonts.add(loaded);
+  document.fonts.add(face);
+  try {
+    await face.load();
+  } catch {
+    document.fonts.delete(face);
+    throw new Error('Could not load font file. Make sure it is a valid .ttf, .otf, .woff, or .woff2 font.');
+  }
 }
 
 /**
@@ -46,7 +69,7 @@ export async function registerCustomFontFile(file: File): Promise<CustomFontAsse
     throw new Error('Font file is too large (maximum 15 MB).');
   }
 
-  const buffer = await file.arrayBuffer();
+  const buffer = await readFileAsArrayBuffer(file);
   const baseName = file.name.replace(/\.[^/.]+$/, '').trim() || 'Custom Sinhala Font';
   const safeId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const family = `CustomSinhala_${safeId}`;
@@ -117,7 +140,8 @@ export async function loadCustomFontsIntoDocument(): Promise<CustomFontAsset[]> 
 export async function deleteStoredCustomFont(font: CustomFontAsset): Promise<void> {
   if (typeof document !== 'undefined') {
     for (const face of document.fonts) {
-      if (face.family === font.family) {
+      const normalized = face.family.replace(/^["']|["']$/g, '');
+      if (normalized === font.family) {
         document.fonts.delete(face);
       }
     }

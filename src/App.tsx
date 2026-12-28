@@ -67,9 +67,16 @@ export function App() {
 
   useEffect(() => {
     void loadCustomFontsIntoDocument().then((loaded) => {
-      if (loaded.length > 0) {
-        setCustomFonts(loaded);
-      }
+      setCustomFonts(loaded);
+      setStyle((prev) => {
+        if (
+          prev.fontFamily.startsWith('CustomSinhala_') &&
+          !loaded.some((item) => item.family === prev.fontFamily)
+        ) {
+          return { ...prev, fontFamily: 'Noto Sans Sinhala' };
+        }
+        return prev;
+      });
     });
   }, []);
 

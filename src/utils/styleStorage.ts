@@ -12,6 +12,7 @@ const CUSTOM_STYLES_STORAGE_KEY = 'sinhala_caption_studio_custom_styles_v1';
 export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
   preset: 'karaoke',
   fontFamily: 'Noto Sans Sinhala',
+  legacyFmFont: false,
   fontWeight: 700,
   fontSize: 36,
   textColor: '#FFFFFF',
@@ -75,6 +76,10 @@ export function sanitizeCaptionStyle(raw: unknown): CaptionStyle {
   return {
     preset,
     fontFamily,
+    legacyFmFont:
+      typeof obj.legacyFmFont === 'boolean'
+        ? obj.legacyFmFont
+        : DEFAULT_CAPTION_STYLE.legacyFmFont,
     fontWeight,
     fontSize: Math.round(clampNum(obj.fontSize, 5, 64, DEFAULT_CAPTION_STYLE.fontSize)),
     textColor:

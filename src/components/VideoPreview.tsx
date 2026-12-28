@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CaptionSegment, CaptionStyle, MediaAsset, WordTiming } from '../types/caption';
 import { computeLyricMotion, getTypewriterWordReveal } from '../utils/captionAnimations';
 import { formatTimecode } from '../utils/captionGrouper';
+import { unicodeToFM } from '../utils/unicodeToFM';
 
 interface VideoPreviewProps {
   media: MediaAsset | null;
@@ -488,6 +489,9 @@ function DraggableCaptionOverlay({
     color: style.textColor,
   };
 
+  // Convert Unicode Sinhala -> FM Legacy ASCII strictly at render time
+  const toRenderText = (raw: string) => (style.legacyFmFont ? unicodeToFM(raw) : raw);
+
   const wrapperPositionStyle: React.CSSProperties = {
     left: `${style.horizontalPosition}%`,
     top: `${style.verticalPosition}%`,
@@ -535,7 +539,7 @@ function DraggableCaptionOverlay({
                   textShadow: readabilityShadow,
                 }}
               >
-                {w.text}
+                {toRenderText(w.text)}
               </span>
             );
           })}
@@ -572,7 +576,7 @@ function DraggableCaptionOverlay({
                 textShadow: readabilityShadow,
               }}
             >
-              {reveal.text}
+              {toRenderText(reveal.text)}
             </span>
           ))}
         </div>
@@ -627,7 +631,7 @@ function DraggableCaptionOverlay({
                 textShadow: lyricShadow,
               }}
             >
-              {w.text}
+              {toRenderText(w.text)}
             </span>
           ))}
         </div>
@@ -675,7 +679,7 @@ function DraggableCaptionOverlay({
                   transform: isActive ? 'scale(1.06)' : 'scale(1)',
                 }}
               >
-                {w.text}
+                {toRenderText(w.text)}
               </span>
             );
           }
@@ -703,7 +707,7 @@ function DraggableCaptionOverlay({
                     }
               }
             >
-              {w.text}
+              {toRenderText(w.text)}
             </span>
           );
         })}

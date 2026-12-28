@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   parseGeminiInteractionWords,
   parseOffsetSeconds,
@@ -9,6 +9,7 @@ import {
   getTypewriterWordReveal,
   splitGraphemes,
 } from '../captionAnimations';
+import { registerCustomFontFile } from '../customFontStorage';
 import {
   formatTimecode,
   groupWordsToSegments,
@@ -25,6 +26,7 @@ import {
   computeExportDimensions,
 } from '../canvasRenderer';
 import { convertSinglishToSinhala } from '../singlishConverter';
+import { unicodeToFM } from '../unicodeToFM';
 import {
   formatAssTimestamp,
   formatSrtTimestamp,
@@ -349,5 +351,104 @@ describe('captionAnimations (lyrics presets & Sinhala grapheme typewriter)', () 
     expect(getTypewriterWordReveal({ text: 'කොහොමද', start: 0, end: 2 }, 2.0).text).toBe(
       'කොහොමද'
     );
+  });
+});
+
+describe('customFontStorage (local FontFace loading)', () => {
+  it('loads valid .ttf/.otf files via FontFace API, awaits load(), and derives a clean display name', async () => {
+    const addedFaces: Array<{ family: string }> = [];
+    const loadSpy = vi.fn().mockResolvedValue(undefined);
+    const fakeDocument = {
+      fonts: {
+        add: vi.fn((face: { family: string }) => {
+          addedFaces.push(face);
+        }),
+        delete: vi.fn(),
+      },
+    };
+    class MockFontFace {
+      family: string;
+      source: BufferSource;
+      constructor(family: string, source: BufferSource) {
+        this.family = family;
+        this.source = source;
+      }
+      async load() {
+        await loadSpy();
+        return this;
+      }
+    }
+
+    vi.stubGlobal('document', fakeDocument);
+    vi.stubGlobal('FontFace', MockFontFace);
+    try {
+      const file = new File([new Uint8Array([0, 1, 2, 3])], 'FM-Bindumathi.ttf', {
+        type: 'font/ttf',
+      });
+      const asset = await registerCustomFontFile(file);
+      expect(asset.displayName).toBe('FM-Bindumathi');
+      expect(asset.family).toMatch(/^CustomSinhala_/);
+      expect(loadSpy).toHaveBeenCalledTimes(1);
+      expect(addedFaces).toHaveLength(1);
+      expect(addedFaces[0].family).toBe(asset.family);
+
+      const badFile = new File([new Uint8Array([1, 2])], 'notes.txt', { type: 'text/plain' });
+      await expect(registerCustomFontFile(badFile)).rejects.toThrow(
+        /valid \.ttf, \.otf, \.woff, or \.woff2/i
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('unicodeToFM (Legacy FM/Abhaya converter & render-only persistence)', () => {
+  it('converts Sinhala Unicode vowels, kombuwa modifiers, repaya, yansaya, rakaransaya, and precomposed ligatures accurately', () => {
+    expect(unicodeToFM('ආයුබෝවන්')).toBe('wdhqfndajka');
+    expect(unicodeToFM('කොහොමද')).toBe('fldfyduo');
+    expect(unicodeToFM('සිංහල')).toBe('isxy,');
+    expect(unicodeToFM('ශ්‍රී ලංකා')).toBe('Y%S ,xld');
+    expect(unicodeToFM('හොඳයි')).toBe('fyd|hs');
+    expect(unicodeToFM('අඳුරු')).toBe('w÷re');
+    expect(unicodeToFM('අලුත්')).toBe('w¨;a');
+    expect(unicodeToFM('විශ්ව')).toBe('úYaj');
+    expect(unicodeToFM('කිරීම')).toBe('lsÍu');
+    expect(unicodeToFM('පුංචි')).toBe('mqxÑ');
+    expect(unicodeToFM('මිහිරි')).toBe('ñysrs');
+    expect(unicodeToFM('අම්මා')).toBe('wïud');
+    expect(unicodeToFM('ආදරණීය')).toBe('wdorŒh');
+    expect(unicodeToFM('ලෝකය')).toBe('f,dalh');
+    expect(unicodeToFM('\u0DAF\u0DD3\u0DBB\u0DCA\u200D\u0D9D')).toBe('§¾>'); // දීර්‍ඝ (Repaya with ZWJ)
+    expect(unicodeToFM('දීර්ඝ')).toBe('§¾>'); // Repaya without ZWJ in digital transcripts
+    expect(unicodeToFM('කාර්')).toBe('ldra'); // word-final hal-rayanna
+    expect(unicodeToFM('වර්ණ')).toBe('j¾K');
+    expect(unicodeToFM('ප්‍රශ්න')).toBe('m%Yak');
+    expect(unicodeToFM('ක්‍ෂේත්‍රය')).toBe('lafIa;%h');
+    expect(unicodeToFM('ව්‍යාපාර')).toBe('jHdmdr');
+    expect(unicodeToFM('කෞතුක')).toBe('flA;=l');
+    expect(unicodeToFM('වෛද්‍ය')).toBe('ffjoH');
+  });
+
+  it('keeps numbers, spaces, English words, and punctuation completely intact', () => {
+    expect(unicodeToFM('2026 Subscribe! සිංහල - 100%')).toBe('2026 Subscribe! isxy, - 100%');
+    expect(unicodeToFM('Hello World 123, (Test)?')).toBe('Hello World 123, (Test)?');
+  });
+
+  it('persists legacyFmFont setting in styleStorage while keeping SRT/VTT exports in Sinhala Unicode', () => {
+    const saved = sanitizeCaptionStyle({ legacyFmFont: true });
+    expect(saved.legacyFmFont).toBe(true);
+    expect(sanitizeCaptionStyle({ legacyFmFont: 'invalid' }).legacyFmFont).toBe(false);
+
+    const sampleSegs = [
+      {
+        id: 'seg-1',
+        start: 0,
+        end: 2.5,
+        text: 'ආයුබෝවන් සිංහල',
+        words: [],
+      },
+    ];
+    expect(generateSrtContent(sampleSegs)).toContain('ආයුබෝවන් සිංහල');
+    expect(generateVttContent(sampleSegs)).toContain('ආයුබෝවන් සිංහල');
   });
 });
