@@ -5,6 +5,11 @@ import {
 } from '../../services/geminiTranscribe';
 import { encodeWav16BitMono, splitAudioIntoWavChunks } from '../audioExtractor';
 import {
+  computeLyricMotion,
+  getTypewriterWordReveal,
+  splitGraphemes,
+} from '../captionAnimations';
+import {
   formatTimecode,
   groupWordsToSegments,
   mergeSegmentWithNext,
@@ -206,6 +211,12 @@ describe('styleStorage auto-save sanitization', () => {
     for (const font of ['Yaldevi', 'Noto Serif Sinhala', 'Stick No Bills', 'Maname'] as const) {
       expect(sanitizeCaptionStyle({ fontFamily: font }).fontFamily).toBe(font);
     }
+    for (const preset of ['soft-glow', 'blur-focus', 'float-up', 'typewriter'] as const) {
+      expect(sanitizeCaptionStyle({ preset }).preset).toBe(preset);
+    }
+    expect(sanitizeCaptionStyle({ fontFamily: 'CustomSinhala_m1abc' }).fontFamily).toBe(
+      'CustomSinhala_m1abc'
+    );
   });
 
   it('sanitizes custom saved presets (My Styles) and wordsPerLine bounds', () => {
@@ -305,5 +316,38 @@ describe('themeStorage accent presets', () => {
     expect(getAccentThemePreset('purple').primary).toBe('#A855F7');
     expect(getAccentThemePreset('rose').primary).toBe('#F43F5E');
     expect(getAccentThemePreset('unknown-theme').id).toBe('amber');
+  });
+});
+
+describe('captionAnimations (lyrics presets & Sinhala grapheme typewriter)', () => {
+  it('splits Sinhala conjuncts and vowel signs into intact graphemes', () => {
+    const graphemes = splitGraphemes('ශ්‍රී');
+    expect(graphemes).toEqual(['ශ්\u200Dරී']);
+    const word = splitGraphemes('කොහොමද');
+    expect(word).toEqual(['කො', 'හො', 'ම', 'ද']);
+  });
+
+  it('computes Soft Glow Fade, Blur to Focus, Slow Float Up, and Typewriter Reveal frames', () => {
+    const soft = computeLyricMotion('soft-glow', 1.0, 4.0, 1.0, 36);
+    expect(soft.opacity).toBe(0);
+    expect(soft.softGlowRadius).toBeGreaterThan(4);
+    expect(computeLyricMotion('soft-glow', 1.0, 4.0, 2.0, 36).opacity).toBe(1);
+
+    const blurStart = computeLyricMotion('blur-focus', 1.0, 4.0, 1.0, 36);
+    const blurDone = computeLyricMotion('blur-focus', 1.0, 4.0, 2.0, 36);
+    expect(blurStart.blurPx).toBeGreaterThan(5);
+    expect(blurDone.blurPx).toBe(0);
+
+    const floatStart = computeLyricMotion('float-up', 1.0, 4.0, 1.0, 36);
+    const floatDone = computeLyricMotion('float-up', 1.0, 4.0, 2.0, 36);
+    expect(floatStart.offsetYPx).toBeGreaterThan(15);
+    expect(floatDone.offsetYPx).toBe(0);
+
+    const twMid = getTypewriterWordReveal({ text: 'කොහොමද', start: 0, end: 2 }, 1.0);
+    expect(twMid.visible).toBe(true);
+    expect(twMid.text).toBe('කොහො');
+    expect(getTypewriterWordReveal({ text: 'කොහොමද', start: 0, end: 2 }, 2.0).text).toBe(
+      'කොහොමද'
+    );
   });
 });

@@ -1,6 +1,7 @@
 import { HelpCircle, Keyboard, Music, Pause, Play, Volume2, VolumeX } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CaptionSegment, CaptionStyle, MediaAsset, WordTiming } from '../types/caption';
+import { computeLyricMotion, getTypewriterWordReveal } from '../utils/captionAnimations';
 import { formatTimecode } from '../utils/captionGrouper';
 
 interface VideoPreviewProps {
@@ -49,10 +50,29 @@ export function VideoPreview({
   const [isMuted, setIsMuted] = useState(false);
   const [duration, setDuration] = useState(0);
   const [shortcutNotice, setShortcutNotice] = useState<string | null>(null);
+  const [demoTime, setDemoTime] = useState(1.2);
   const [frameSize, setFrameSize] = useState<{ width: number; height: number }>({
     width: 0,
     height: 0,
   });
+
+  // When previewing presets before uploading media, replay a brief 2.8s demo timeline once per preset switch
+  useEffect(() => {
+    if (media) return;
+    let rafId = 0;
+    const startTs = performance.now();
+    const step = (now: number) => {
+      const elapsedSec = (now - startTs) / 1000;
+      const nextTime = Math.min(2.8, elapsedSec * 1.4);
+      setDemoTime(nextTime);
+      if (nextTime < 2.8) {
+        rafId = requestAnimationFrame(step);
+      }
+    };
+    setDemoTime(0);
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [media, style.preset]);
 
   // Track exact rendered bounds of the tightly wrapped video/audio stage
   useEffect(() => {
@@ -171,7 +191,7 @@ export function VideoPreview({
     setIsMuted(el.muted);
   };
 
-  const effectiveTime = media ? currentTime : 2.0;
+  const effectiveTime = media ? currentTime : demoTime;
 
   return (
     <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-xl">
@@ -523,10 +543,13 @@ function DraggableCaptionOverlay({
       );
     }
 
-    // Preset 4: Typewriter / Fade
+    // Preset 7: Typewriter Reveal (Sinhala grapheme-by-grapheme reveal)
     if (style.preset === 'typewriter') {
-      const visibleWords = words.filter((w) => w.start <= currentTime + 0.04);
-      const wordsToShow = visibleWords.length > 0 ? visibleWords : words.slice(0, 1);
+      const revealedWords = words
+        .map((w) => ({ word: w, reveal: getTypewriterWordReveal(w, currentTime) }))
+        .filter((item) => item.reveal.visible);
+
+      if (revealedWords.length === 0) return null;
 
       return (
         <div
@@ -540,14 +563,68 @@ function DraggableCaptionOverlay({
             borderRadius: style.showBackground ? '0.38em' : undefined,
           }}
         >
-          {wordsToShow.map((w, idx) => (
+          {revealedWords.map(({ word, reveal }, idx) => (
             <span
-              key={`${segment.id}-tw-${idx}`}
-              className="animate-word-fade inline-block"
+              key={`${segment.id}-tw-${idx}-${word.start}`}
               style={{
                 ...outlineStrokeStyle,
                 color: style.textColor,
                 textShadow: readabilityShadow,
+              }}
+            >
+              {reveal.text}
+            </span>
+          ))}
+        </div>
+      );
+    }
+
+    // Aesthetic Lyrics Presets: Soft Glow Fade, Blur to Focus, Slow Float Up
+    if (
+      style.preset === 'soft-glow' ||
+      style.preset === 'blur-focus' ||
+      style.preset === 'float-up'
+    ) {
+      const motion = computeLyricMotion(
+        style.preset,
+        segment.start,
+        segment.end,
+        currentTime,
+        computedFontPx
+      );
+
+      const lyricShadow =
+        style.preset === 'soft-glow'
+          ? [
+              `0 0 ${motion.softGlowRadius}px ${style.highlightColor}CC`,
+              `0 0 ${Number((motion.softGlowRadius * 1.9).toFixed(2))}px ${style.highlightColor}66`,
+              ...(style.textShadowBlur > 0 ? [readabilityShadow] : []),
+            ].join(', ')
+          : readabilityShadow;
+
+      return (
+        <div
+          className={`inline-flex flex-wrap items-center justify-center ${
+            style.showBackground ? 'bg-zinc-950/75 backdrop-blur-sm' : ''
+          }`}
+          style={{
+            ...baseTextStyle,
+            gap: '0.28em',
+            padding: style.showBackground ? '0.22em 0.55em' : undefined,
+            borderRadius: style.showBackground ? '0.38em' : undefined,
+            opacity: motion.opacity,
+            filter: motion.blurPx > 0.2 ? `blur(${motion.blurPx}px)` : undefined,
+            transform: `translateY(${motion.offsetYPx}px) scale(${motion.scale})`,
+            willChange: 'transform, opacity, filter',
+          }}
+        >
+          {words.map((w, idx) => (
+            <span
+              key={`${segment.id}-lyric-${idx}`}
+              style={{
+                ...outlineStrokeStyle,
+                color: style.textColor,
+                textShadow: lyricShadow,
               }}
             >
               {w.text}

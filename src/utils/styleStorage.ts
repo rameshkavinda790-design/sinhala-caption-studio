@@ -1,9 +1,9 @@
 import type {
   AnimationPreset,
+  BuiltinSinhalaFont,
   CaptionStyle,
   FontWeightValue,
   SavedCustomStyle,
-  SinhalaFont,
 } from '../types/caption';
 
 const STYLE_STORAGE_KEY = 'sinhala_caption_studio_style_v1';
@@ -26,8 +26,16 @@ export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
   verticalPosition: 78,
 };
 
-const VALID_PRESETS: AnimationPreset[] = ['karaoke', 'pop', 'neon', 'typewriter'];
-const VALID_FONTS: SinhalaFont[] = [
+const VALID_PRESETS: AnimationPreset[] = [
+  'karaoke',
+  'pop',
+  'neon',
+  'soft-glow',
+  'blur-focus',
+  'float-up',
+  'typewriter',
+];
+const VALID_FONTS: BuiltinSinhalaFont[] = [
   'Noto Sans Sinhala',
   'Abhaya Libre',
   'Gemunu Libre',
@@ -37,6 +45,12 @@ const VALID_FONTS: SinhalaFont[] = [
   'Maname',
 ];
 const VALID_WEIGHTS: FontWeightValue[] = [400, 600, 700, 800];
+
+function isValidFontFamily(font: unknown): font is string {
+  if (typeof font !== 'string') return false;
+  if (VALID_FONTS.includes(font as BuiltinSinhalaFont)) return true;
+  return /^CustomSinhala_[a-z0-9-]+$/i.test(font);
+}
 
 function clampNum(val: unknown, min: number, max: number, fallback: number): number {
   if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
@@ -51,8 +65,8 @@ export function sanitizeCaptionStyle(raw: unknown): CaptionStyle {
   const preset = VALID_PRESETS.includes(obj.preset as AnimationPreset)
     ? (obj.preset as AnimationPreset)
     : DEFAULT_CAPTION_STYLE.preset;
-  const fontFamily = VALID_FONTS.includes(obj.fontFamily as SinhalaFont)
-    ? (obj.fontFamily as SinhalaFont)
+  const fontFamily = isValidFontFamily(obj.fontFamily)
+    ? obj.fontFamily
     : DEFAULT_CAPTION_STYLE.fontFamily;
   const fontWeight = VALID_WEIGHTS.includes(obj.fontWeight as FontWeightValue)
     ? (obj.fontWeight as FontWeightValue)

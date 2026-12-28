@@ -1,8 +1,18 @@
-import { BookmarkPlus, Move, Palette, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import {
+  BookmarkPlus,
+  Move,
+  Palette,
+  RotateCcw,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type {
   AnimationPreset,
+  BuiltinSinhalaFont,
   CaptionStyle,
+  CustomFontAsset,
   FontWeightValue,
   SavedCustomStyle,
   SinhalaFont,
@@ -12,16 +22,22 @@ import { loadSavedCustomStyles, saveCustomStyles } from '../utils/styleStorage';
 interface StyleControlsProps {
   style: CaptionStyle;
   onChange: (next: CaptionStyle) => void;
+  customFonts?: CustomFontAsset[];
+  onUploadCustomFont?: (file: File) => Promise<void>;
+  onDeleteCustomFont?: (font: CustomFontAsset) => Promise<void>;
 }
 
 const PRESETS: Array<{ id: AnimationPreset; label: string; desc: string }> = [
   { id: 'karaoke', label: 'Word Highlight', desc: 'Karaoke / Reels pill' },
   { id: 'pop', label: 'Pop-in / Bounce', desc: '1–3 word center pop' },
-  { id: 'neon', label: 'Glow / Neon', desc: 'Luminous dark shadow' },
-  { id: 'typewriter', label: 'Typewriter / Fade', desc: 'Cinematic word reveal' },
+  { id: 'neon', label: 'Glow / Neon', desc: 'Luminous neon bloom' },
+  { id: 'soft-glow', label: 'Soft Glow Fade', desc: 'Smooth lyrics glow' },
+  { id: 'blur-focus', label: 'Blur to Focus', desc: 'Sharpens into view' },
+  { id: 'float-up', label: 'Slow Float Up', desc: 'Gentle upward drift' },
+  { id: 'typewriter', label: 'Typewriter Reveal', desc: 'Character-by-character' },
 ];
 
-const FONTS: Array<{ id: SinhalaFont; label: string }> = [
+const FONTS: Array<{ id: BuiltinSinhalaFont; label: string }> = [
   { id: 'Noto Sans Sinhala', label: 'Noto Sans Sinhala (Clean)' },
   { id: 'Gemunu Libre', label: 'Gemunu Libre (Bold Reels)' },
   { id: 'Abhaya Libre', label: 'Abhaya Libre (Editorial)' },
@@ -64,14 +80,44 @@ const NEON_GLOW_SWATCHES: Array<{ hex: string; name: string }> = [
   { hex: '#FFFFFF', name: 'Pure White' },
 ];
 
-export function StyleControls({ style, onChange }: StyleControlsProps) {
+export function StyleControls({
+  style,
+  onChange,
+  customFonts = [],
+  onUploadCustomFont,
+  onDeleteCustomFont,
+}: StyleControlsProps) {
   const lastShadowRef = useRef<number>(style.textShadowBlur > 0 ? style.textShadowBlur : 8);
   const lastOutlineRef = useRef<number>(style.textOutlineWidth > 0 ? style.textOutlineWidth : 1.5);
+  const fontInputRef = useRef<HTMLInputElement | null>(null);
+  const [fontUploadStatus, setFontUploadStatus] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
   const [customStyles, setCustomStyles] = useState<SavedCustomStyle[]>(() =>
     loadSavedCustomStyles()
   );
   const [isNamingStyle, setIsNamingStyle] = useState(false);
   const [styleNameInput, setStyleNameInput] = useState('');
+
+  const activeCustomFont = customFonts.find((f) => f.family === style.fontFamily);
+
+  const handleFontFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onUploadCustomFont) return;
+    try {
+      setFontUploadStatus(null);
+      await onUploadCustomFont(file);
+      setFontUploadStatus({ ok: true, message: `Loaded "${file.name}"` });
+      setTimeout(() => setFontUploadStatus(null), 2500);
+    } catch (err) {
+      setFontUploadStatus({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Could not load font file.',
+      });
+    }
+  };
 
   const handleSaveCustomStyle = () => {
     const trimmed = styleNameInput.trim();
@@ -240,7 +286,61 @@ export function StyleControls({ style, onChange }: StyleControlsProps) {
                   {font.label} — සිංහල අකුරු
                 </option>
               ))}
+              {customFonts.length > 0 && (
+                <optgroup label="Custom Uploaded Fonts">
+                  {customFonts.map((cf) => (
+                    <option
+                      key={cf.id}
+                      value={cf.family}
+                      style={{ fontFamily: `"${cf.family}", "Noto Sans Sinhala", sans-serif` }}
+                    >
+                      {cf.displayName} (Custom) — සිංහල අකුරු
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
+
+            {onUploadCustomFont && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => fontInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800/90 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 transition hover:border-accent/50 hover:text-accent-light"
+                >
+                  <Upload className="h-3 w-3 text-accent" />
+                  <span>Upload Custom Font (.ttf / .otf)</span>
+                </button>
+                {activeCustomFont && onDeleteCustomFont && (
+                  <button
+                    type="button"
+                    onClick={() => void onDeleteCustomFont(activeCustomFont)}
+                    title={`Remove custom font ${activeCustomFont.displayName}`}
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-400 transition hover:border-red-500/40 hover:text-red-300"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>Remove</span>
+                  </button>
+                )}
+                <input
+                  ref={fontInputRef}
+                  type="file"
+                  accept=".ttf,.otf,.woff,.woff2"
+                  className="hidden"
+                  onChange={(e) => void handleFontFileSelected(e)}
+                />
+              </div>
+            )}
+
+            {fontUploadStatus && (
+              <p
+                className={`mt-1 text-[11px] ${
+                  fontUploadStatus.ok ? 'text-emerald-300' : 'text-red-300'
+                }`}
+              >
+                {fontUploadStatus.message}
+              </p>
+            )}
           </div>
 
           <div>

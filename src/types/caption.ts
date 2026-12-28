@@ -6,9 +6,16 @@ export type WhisperModelId =
   | 'onnx-community/whisper-small'
   | 'onnx-community/whisper-base';
 
-export type AnimationPreset = 'karaoke' | 'pop' | 'neon' | 'typewriter';
+export type AnimationPreset =
+  | 'karaoke'
+  | 'pop'
+  | 'neon'
+  | 'soft-glow'
+  | 'blur-focus'
+  | 'float-up'
+  | 'typewriter';
 
-export type SinhalaFont =
+export type BuiltinSinhalaFont =
   | 'Noto Sans Sinhala'
   | 'Abhaya Libre'
   | 'Gemunu Libre'
@@ -16,6 +23,16 @@ export type SinhalaFont =
   | 'Noto Serif Sinhala'
   | 'Stick No Bills'
   | 'Maname';
+
+export type SinhalaFont = BuiltinSinhalaFont | (string & {});
+
+export interface CustomFontAsset {
+  id: string;
+  family: string;
+  displayName: string;
+  fileName: string;
+  createdAt: number;
+}
 
 export type FontWeightValue = 400 | 600 | 700 | 800;
 

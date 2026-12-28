@@ -7,6 +7,7 @@ import type {
   MediaAsset,
   WordTiming,
 } from '../types/caption';
+import { computeLyricMotion, getTypewriterWordReveal } from './captionAnimations';
 
 export interface BurnInResult {
   blob: Blob;
@@ -117,20 +118,22 @@ export async function exportBurnedInVideo(
       progress: 2,
       stage: `Loading "${style.fontFamily}" Sinhala font...`,
     });
-    const sampleText =
-      segments
-        .slice(0, 3)
-        .map((s) => s.text)
-        .join(' ')
-        .slice(0, 80) || 'සිංහල ABC 123';
-    await Promise.all([
-      document.fonts
-        .load(`${style.fontWeight} ${style.fontSize}px "${style.fontFamily}"`, sampleText)
-        .catch(() => {}),
-      document.fonts
-        .load(`400 ${style.fontSize}px "${style.fontFamily}"`, sampleText)
-        .catch(() => {}),
-    ]);
+    if (!style.fontFamily.startsWith('CustomSinhala_')) {
+      const sampleText =
+        segments
+          .slice(0, 3)
+          .map((s) => s.text)
+          .join(' ')
+          .slice(0, 80) || 'සිංහල ABC 123';
+      await Promise.all([
+        document.fonts
+          .load(`${style.fontWeight} ${style.fontSize}px "${style.fontFamily}"`, sampleText)
+          .catch(() => {}),
+        document.fonts
+          .load(`400 ${style.fontSize}px "${style.fontFamily}"`, sampleText)
+          .catch(() => {}),
+      ]);
+    }
     await document.fonts.ready;
   }
 
@@ -446,12 +449,27 @@ function drawStyledSinhalaCaption(
     const elapsed = Math.max(0, currentTime - groupStart);
     popScale = elapsed < 0.14 ? 0.84 + (elapsed / 0.14) * 0.22 : 1.0;
   } else if (style.preset === 'typewriter') {
-    displayWords = displayWords.filter((w) => w.start <= currentTime + 0.04);
+    const revealed: WordTiming[] = [];
+    for (const w of displayWords) {
+      const rev = getTypewriterWordReveal(w, currentTime);
+      if (rev.visible && rev.text) {
+        revealed.push({ ...w, text: rev.text });
+      }
+    }
+    displayWords = revealed;
     if (displayWords.length === 0) {
       ctx.restore();
       return;
     }
   }
+
+  const motion = computeLyricMotion(
+    style.preset,
+    segment.start,
+    segment.end,
+    currentTime,
+    fontSizePx
+  );
 
   // Wrap words into lines
   const spaceW = ctx.measureText(' ').width;
@@ -480,10 +498,17 @@ function drawStyledSinhalaCaption(
     ...lines.map((line) => line.reduce((sum, item, idx) => sum + item.width + (idx > 0 ? spaceW : 0), 0))
   );
 
-  // Apply pop scale centered around custom (X, Y) caption center
-  ctx.translate(centerX, centerY);
-  if (popScale !== 1) {
-    ctx.scale(popScale, popScale);
+  // Apply pop / float-up / blur-focus transforms centered around custom (X, Y)
+  ctx.translate(centerX, centerY + motion.offsetYPx);
+  const combinedScale = popScale * motion.scale;
+  if (combinedScale !== 1) {
+    ctx.scale(combinedScale, combinedScale);
+  }
+  if (motion.opacity < 1) {
+    ctx.globalAlpha = motion.opacity;
+  }
+  if (motion.blurPx > 0.2 && 'filter' in ctx) {
+    ctx.filter = `blur(${motion.blurPx}px)`;
   }
 
   // Draw optional dark rounded box behind caption block scaled proportionally
@@ -508,11 +533,6 @@ function drawStyledSinhalaCaption(
       const isActive = currentTime >= word.start && currentTime <= word.end;
 
       ctx.save();
-      if (style.preset === 'typewriter') {
-        const age = Math.max(0, currentTime - word.start);
-        ctx.globalAlpha = Math.min(1, age / 0.14);
-      }
-
       const isKaraokeActive = style.preset === 'karaoke' && isActive;
 
       if (isKaraokeActive) {
@@ -579,6 +599,39 @@ function drawStyledSinhalaCaption(
           ctx.strokeStyle = '#000000';
           ctx.strokeText(word.text, cursorX, lineY);
         }
+      } else if (style.preset === 'soft-glow') {
+        ctx.fillStyle = style.textColor;
+
+        if (shadowBlurPx > 0) {
+          ctx.save();
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
+          ctx.shadowBlur = shadowBlurPx;
+          ctx.shadowOffsetY = shadowOffsetYPx;
+          ctx.fillText(word.text, cursorX, lineY);
+          ctx.restore();
+        }
+
+        // Subtle outer glow for lyrics readability
+        for (const radius of [motion.softGlowRadius * 1.9, motion.softGlowRadius]) {
+          ctx.save();
+          ctx.shadowColor = style.highlightColor;
+          ctx.shadowBlur = radius;
+          ctx.shadowOffsetY = 0;
+          ctx.fillText(word.text, cursorX, lineY);
+          ctx.restore();
+        }
+
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+
+        if (outlinePx > 0) {
+          ctx.lineJoin = 'round';
+          ctx.miterLimit = 2;
+          ctx.lineWidth = outlinePx * 2;
+          ctx.strokeStyle = '#000000';
+          ctx.strokeText(word.text, cursorX, lineY);
+        }
       } else {
         if (shadowBlurPx > 0) {
           ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
@@ -608,6 +661,9 @@ function drawStyledSinhalaCaption(
     });
   });
 
+  if ('filter' in ctx) {
+    ctx.filter = 'none';
+  }
   ctx.restore();
 }
 

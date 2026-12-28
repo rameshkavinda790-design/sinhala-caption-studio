@@ -18,6 +18,7 @@ import type {
   AccentThemeId,
   CaptionSegment,
   CaptionStyle,
+  CustomFontAsset,
   EngineMode,
   MediaAsset,
   WhisperModelId,
@@ -25,6 +26,11 @@ import type {
 } from './types/caption';
 import { extractMono16kAudio } from './utils/audioExtractor';
 import { regroupSegmentsByWordsPerLine } from './utils/captionGrouper';
+import {
+  deleteStoredCustomFont,
+  loadCustomFontsIntoDocument,
+  registerCustomFontFile,
+} from './utils/customFontStorage';
 import { downloadSrtFile } from './utils/srtExporter';
 import { loadSavedCaptionStyle, saveCaptionStyle } from './utils/styleStorage';
 import {
@@ -57,6 +63,31 @@ export function App() {
   const [segments, setSegments] = useState<CaptionSegment[]>([]);
   const [globalOffsetSec, setGlobalOffsetSec] = useState(0);
   const [style, setStyle] = useState<CaptionStyle>(() => loadSavedCaptionStyle());
+  const [customFonts, setCustomFonts] = useState<CustomFontAsset[]>([]);
+
+  useEffect(() => {
+    void loadCustomFontsIntoDocument().then((loaded) => {
+      if (loaded.length > 0) {
+        setCustomFonts(loaded);
+      }
+    });
+  }, []);
+
+  const handleUploadCustomFont = useCallback(async (file: File) => {
+    const asset = await registerCustomFontFile(file);
+    setCustomFonts((prev) => [asset, ...prev]);
+    setStyle((prev) => ({ ...prev, fontFamily: asset.family }));
+  }, []);
+
+  const handleDeleteCustomFont = useCallback(async (font: CustomFontAsset) => {
+    await deleteStoredCustomFont(font);
+    setCustomFonts((prev) => prev.filter((item) => item.id !== font.id));
+    setStyle((prev) =>
+      prev.fontFamily === font.family
+        ? { ...prev, fontFamily: 'Noto Sans Sinhala' }
+        : prev
+    );
+  }, []);
 
   useEffect(() => {
     applyAccentTheme(accentTheme);
@@ -293,7 +324,13 @@ export function App() {
               onSeekHandled={() => setSeekTarget(null)}
             />
 
-            <StyleControls style={style} onChange={handleStyleChange} />
+            <StyleControls
+              style={style}
+              onChange={handleStyleChange}
+              customFonts={customFonts}
+              onUploadCustomFont={handleUploadCustomFont}
+              onDeleteCustomFont={handleDeleteCustomFont}
+            />
           </div>
 
           {/* Right column: Inline Sinhala subtitle editor + export */}
