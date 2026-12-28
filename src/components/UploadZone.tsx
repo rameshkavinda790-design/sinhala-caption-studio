@@ -1,4 +1,4 @@
-import { FileAudio, FileVideo, UploadCloud, X } from 'lucide-react';
+import { FileAudio, FileVideo, Film, Music, UploadCloud, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { MediaAsset } from '../types/caption';
 import { formatTimecode } from '../utils/captionGrouper';
@@ -10,28 +10,50 @@ interface UploadZoneProps {
   disabled?: boolean;
 }
 
-const ACCEPTED_EXTENSIONS = ['.mp3', '.wav', '.mp4', '.m4a', '.webm', '.ogg'];
-
 export function UploadZone({
   media,
   onFileSelected,
   onClearMedia,
   disabled = false,
 }: UploadZoneProps) {
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
   const handleFiles = (files: FileList | null) => {
     if (!files || files.length === 0 || disabled) return;
-    const file = files[0];
-    onFileSelected(file);
+    onFileSelected(files[0]);
   };
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    handleFiles(e.target.files);
+    e.target.value = '';
+  };
+
+  const hiddenInputs = (
+    <>
+      <input
+        ref={videoInputRef}
+        type="file"
+        accept="video/*"
+        className="hidden"
+        onChange={handleInputChange}
+      />
+      <input
+        ref={audioInputRef}
+        type="file"
+        accept="audio/*"
+        className="hidden"
+        onChange={handleInputChange}
+      />
+    </>
+  );
 
   if (media) {
     const sizeMb = (media.sizeBytes / (1024 * 1024)).toFixed(1);
     return (
-      <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 px-4 py-3">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 px-4 py-3">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-800 text-accent">
             {media.kind === 'video' ? (
               <FileVideo className="h-5 w-5" />
@@ -48,14 +70,26 @@ export function UploadZone({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             disabled={disabled}
-            onClick={() => inputRef.current?.click()}
-            className="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700 disabled:opacity-50"
+            onClick={() => videoInputRef.current?.click()}
+            title="Replace with a video from Gallery"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-accent/50 hover:bg-zinc-700 disabled:opacity-50"
           >
-            Replace
+            <Film className="h-3.5 w-3.5 text-accent" />
+            <span>Video</span>
+          </button>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => audioInputRef.current?.click()}
+            title="Replace with an audio file"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-accent/50 hover:bg-zinc-700 disabled:opacity-50"
+          >
+            <Music className="h-3.5 w-3.5 text-zinc-300" />
+            <span>Audio</span>
           </button>
           <button
             type="button"
@@ -68,16 +102,7 @@ export function UploadZone({
           </button>
         </div>
 
-        <input
-          ref={inputRef}
-          type="file"
-          accept={ACCEPTED_EXTENSIONS.join(',')}
-          className="hidden"
-          onChange={(e) => {
-            handleFiles(e.target.files);
-            e.target.value = '';
-          }}
-        />
+        {hiddenInputs}
       </div>
     );
   }
@@ -94,29 +119,17 @@ export function UploadZone({
         setIsDragging(false);
         handleFiles(e.dataTransfer.files);
       }}
-      onClick={() => !disabled && inputRef.current?.click()}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => {
-        if ((e.key === 'Enter' || e.key === ' ') && !disabled) {
-          e.preventDefault();
-          inputRef.current?.click();
-        }
-      }}
-      className={`group flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-8 text-center transition ${
+      className={`group flex flex-col items-center justify-center rounded-2xl border-2 border-dashed px-4 py-7 text-center transition sm:px-6 ${
         isDragging
           ? 'border-accent bg-accent/10'
-          : 'border-zinc-800 bg-zinc-900/50 hover:border-zinc-600 hover:bg-zinc-900/80'
+          : 'border-zinc-800 bg-zinc-900/50 hover:border-zinc-700 hover:bg-zinc-900/80'
       } ${disabled ? 'pointer-events-none opacity-60' : ''}`}
     >
       <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-zinc-700/80 bg-zinc-800/80 text-accent transition group-hover:scale-105">
         <UploadCloud className="h-6 w-6" />
       </div>
       <p className="text-sm font-semibold text-zinc-100">
-        Drop your Sinhala audio or video here, or{' '}
-        <span className="text-accent underline decoration-accent/40 underline-offset-4">
-          browse file
-        </span>
+        Drop your Sinhala audio or video here
       </p>
       <p className="mt-1 text-xs text-zinc-400">
         Supports <span className="font-mono text-zinc-300">.mp4</span>,{' '}
@@ -124,16 +137,29 @@ export function UploadZone({
         <span className="font-mono text-zinc-300">.wav</span> — audio is extracted locally in your browser
       </p>
 
-      <input
-        ref={inputRef}
-        type="file"
-        accept={ACCEPTED_EXTENSIONS.join(',')}
-        className="hidden"
-        onChange={(e) => {
-          handleFiles(e.target.files);
-          e.target.value = '';
-        }}
-      />
+      <div className="mt-4 flex w-full max-w-md flex-col gap-2.5 sm:flex-row sm:justify-center">
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => videoInputRef.current?.click()}
+          className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-xs font-bold text-accent-contrast shadow-sm transition hover:bg-accent-hover disabled:opacity-50"
+        >
+          <Film className="h-4 w-4 shrink-0" />
+          <span>Select Video (Gallery)</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => audioInputRef.current?.click()}
+          className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-xs font-bold text-zinc-100 transition hover:border-accent/50 hover:bg-zinc-700 disabled:opacity-50"
+        >
+          <Music className="h-4 w-4 shrink-0 text-accent" />
+          <span>Select Audio</span>
+        </button>
+      </div>
+
+      {hiddenInputs}
     </div>
   );
 }
