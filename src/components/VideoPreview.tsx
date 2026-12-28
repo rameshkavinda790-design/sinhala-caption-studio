@@ -195,16 +195,16 @@ export function VideoPreview({
   const effectiveTime = media ? currentTime : demoTime;
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-xl">
+    <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 shadow-xl sm:rounded-2xl">
       {/* Player Stage */}
-      <div className="relative flex w-full items-center justify-center overflow-hidden bg-zinc-950 p-2 sm:p-3">
+      <div className="relative flex w-full items-center justify-center overflow-hidden bg-zinc-950 p-1.5 sm:p-2.5 lg:p-3">
         {/* Tightly shrink-wrapped container around the actual video element (zero black bars) */}
         <div
           ref={frameRef}
           className={`relative mx-auto overflow-hidden ${
             media?.kind === 'video'
-              ? 'h-fit w-fit max-h-[65vh] max-w-full rounded-lg'
-              : 'flex aspect-video w-full max-h-[65vh] items-center justify-center rounded-lg bg-gradient-to-br from-zinc-900 via-zinc-950 to-black'
+              ? 'h-fit w-fit max-h-[32dvh] max-w-full rounded-lg sm:max-h-[36dvh] lg:max-h-[calc(100dvh-14.5rem)]'
+              : 'flex h-36 w-full items-center justify-center rounded-lg bg-gradient-to-br from-zinc-900 via-zinc-950 to-black sm:h-44 lg:aspect-video lg:h-auto lg:max-h-[calc(100dvh-14.5rem)]'
           }`}
         >
           {media?.kind === 'video' ? (
@@ -229,7 +229,7 @@ export function VideoPreview({
               onPlay={() => setIsPlaying(true)}
               onPause={() => setIsPlaying(false)}
               onEnded={() => setIsPlaying(false)}
-              className="block h-auto w-auto max-h-[65vh] max-w-full cursor-pointer"
+              className="block h-auto w-auto max-h-[32dvh] max-w-full cursor-pointer sm:max-h-[36dvh] lg:max-h-[calc(100dvh-14.5rem)]"
             />
           ) : media?.kind === 'audio' ? (
             <>
@@ -287,7 +287,7 @@ export function VideoPreview({
       </div>
 
       {/* Lightweight Transport Controls */}
-      <div className="flex items-center gap-3 border-t border-zinc-800/80 bg-zinc-900/90 px-4 py-2.5">
+      <div className="flex items-center gap-2.5 border-t border-zinc-800/80 bg-zinc-900/90 px-3 py-2 sm:gap-3 sm:px-4 sm:py-2.5">
         <button
           type="button"
           disabled={!media}
@@ -339,8 +339,8 @@ export function VideoPreview({
         </button>
       </div>
 
-      {/* Keyboard Shortcut Hint Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/60 bg-zinc-950/90 px-4 py-1.5 text-[11px] text-zinc-500">
+      {/* Keyboard Shortcut Hint Strip (Desktop) */}
+      <div className="hidden flex-wrap items-center justify-between gap-2 border-t border-zinc-800/60 bg-zinc-950/90 px-4 py-1.5 text-[11px] text-zinc-500 lg:flex">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span
             className="inline-flex items-center gap-1 text-zinc-400"

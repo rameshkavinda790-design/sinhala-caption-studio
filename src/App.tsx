@@ -1,7 +1,14 @@
-import { MessageSquare } from 'lucide-react';
+import {
+  Download,
+  Palette,
+  Sparkles,
+  Subtitles,
+  Type,
+} from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { EnginePanel } from './components/EnginePanel';
 import { ExportPanel } from './components/ExportPanel';
+import { FontControls } from './components/FontControls';
 import { Header } from './components/Header';
 import { SinhalaApiGuideModal } from './components/SinhalaApiGuideModal';
 import { StyleControls } from './components/StyleControls';
@@ -44,7 +51,23 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+type EditorTabId = 'media' | 'captions' | 'fonts' | 'style' | 'export';
+
+const STUDIO_TABS: Array<{
+  id: EditorTabId;
+  label: string;
+  mobileLabel: string;
+  icon: typeof Sparkles;
+}> = [
+  { id: 'media', label: 'Media / AI', mobileLabel: 'Media / AI', icon: Sparkles },
+  { id: 'captions', label: 'Captions', mobileLabel: 'Captions', icon: Subtitles },
+  { id: 'fonts', label: 'Fonts', mobileLabel: 'Fonts', icon: Type },
+  { id: 'style', label: 'Style', mobileLabel: 'Style', icon: Palette },
+  { id: 'export', label: 'Export', mobileLabel: 'Export', icon: Download },
+];
+
 export function App() {
+  const [activeTab, setActiveTab] = useState<EditorTabId>('media');
   const [accentTheme, setAccentTheme] = useState<AccentThemeId>(() => loadSavedAccentTheme());
   const [engine, setEngine] = useState<EngineMode>('gemini');
   const [apiKey, setApiKey] = useState<string>(() => loadSavedGeminiKey());
@@ -227,8 +250,10 @@ export function App() {
           },
           controller.signal
         );
-        setSegments(regroupSegmentsByWordsPerLine(result, style.wordsPerLine));
+        const grouped = regroupSegmentsByWordsPerLine(result, style.wordsPerLine);
+        setSegments(grouped);
         setGlobalOffsetSec(0);
+        if (grouped.length > 0) setActiveTab('captions');
       } else {
         setTranscribePercent(15);
         setTranscribeStatus('Initializing In-Browser Whisper (Sinhala)...');
@@ -248,8 +273,10 @@ export function App() {
           },
           controller.signal
         );
-        setSegments(regroupSegmentsByWordsPerLine(result, style.wordsPerLine));
+        const grouped = regroupSegmentsByWordsPerLine(result, style.wordsPerLine);
+        setSegments(grouped);
         setGlobalOffsetSec(0);
+        if (grouped.length > 0) setActiveTab('captions');
       }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
@@ -270,7 +297,7 @@ export function App() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-zinc-950 text-zinc-100">
+    <div className="flex h-dvh flex-col overflow-hidden bg-zinc-950 text-zinc-100">
       <Header
         engine={engine}
         onEngineChange={(next) => {
@@ -283,101 +310,208 @@ export function App() {
         onInstallPwa={handleInstallPwa}
       />
 
-      <main className="mx-auto w-full max-w-7xl flex-1 space-y-5 px-4 py-5 sm:px-6">
-        <UploadZone
-          media={media}
-          onFileSelected={handleFileSelected}
-          onClearMedia={handleClearMedia}
-          disabled={isTranscribing}
-        />
+      {/* CapCut/InShot-Style Workspace: Top/Left Video Stage + Tabbed Controls Drawer */}
+      <main className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col lg:grid lg:grid-cols-12 lg:gap-5 lg:px-5 lg:py-4">
+        {/* Video Preview Stage (pinned at top on mobile, left/center on desktop) */}
+        <div className="shrink-0 border-b border-zinc-800/80 bg-zinc-950 px-3 py-2 sm:px-4 sm:py-2.5 lg:col-span-7 lg:flex lg:min-h-0 lg:flex-col lg:justify-center lg:border-b-0 lg:bg-transparent lg:p-0">
+          <VideoPreview
+            media={media}
+            segments={segments}
+            style={style}
+            onPositionChange={(horizontalPosition, verticalPosition) =>
+              setStyle((prev) => ({ ...prev, horizontalPosition, verticalPosition }))
+            }
+            onQuickExportSrt={() =>
+              downloadSrtFile(segments, media?.name ?? 'sinhala-captions')
+            }
+            currentTime={currentTime}
+            onTimeUpdate={setCurrentTime}
+            seekTarget={seekTarget}
+            onSeekHandled={() => setSeekTarget(null)}
+          />
+        </div>
 
-        <EnginePanel
-          engine={engine}
-          apiKey={apiKey}
-          onApiKeyChange={(nextKey) => {
-            setApiKey(nextKey);
-            saveGeminiKey(nextKey);
-          }}
-          onSaveApiKey={() => saveGeminiKey(apiKey)}
-          onOpenGuide={() => setGuideOpen(true)}
-          whisperModel={whisperModel}
-          onWhisperModelChange={setWhisperModel}
-          whisperProgress={whisperProgress}
-          hasMedia={Boolean(media)}
-          isTranscribing={isTranscribing}
-          transcribeStatus={transcribeStatus}
-          transcribePercent={transcribePercent}
-          errorMessage={errorMessage}
-          onStartTranscribe={handleStartTranscribe}
-          onCancelTranscribe={handleCancelTranscribe}
-        />
+        {/* Tabbed Inspector Panel (independently scrollable drawer on mobile, right panel on desktop) */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:col-span-5 lg:rounded-2xl lg:border lg:border-zinc-800 lg:bg-zinc-900/75">
+          {/* Desktop Top Tab Navigation */}
+          <nav
+            role="tablist"
+            aria-label="Editor sections"
+            className="hidden shrink-0 grid-cols-5 gap-1 border-b border-zinc-800/80 bg-zinc-950/80 p-1.5 lg:grid"
+          >
+            {STUDIO_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              const isExport = tab.id === 'export';
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`relative flex flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-[11px] font-semibold transition ${
+                    isActive
+                      ? isExport
+                        ? 'bg-emerald-400 text-zinc-950 shadow-sm'
+                        : 'bg-accent text-accent-contrast shadow-sm'
+                      : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span className="truncate">{tab.label}</span>
+                  {tab.id === 'captions' && segments.length > 0 && (
+                    <span
+                      className={`absolute right-1.5 top-1 rounded-full px-1 text-[9px] font-bold leading-tight ${
+                        isActive
+                          ? 'bg-black/25 text-current'
+                          : 'bg-zinc-800 text-zinc-300'
+                      }`}
+                    >
+                      {segments.length}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          {/* Left column: Live preview + style controls */}
-          <div className="space-y-5 lg:col-span-7">
-            <VideoPreview
-              media={media}
-              segments={segments}
-              style={style}
-              onPositionChange={(horizontalPosition, verticalPosition) =>
-                setStyle((prev) => ({ ...prev, horizontalPosition, verticalPosition }))
-              }
-              onQuickExportSrt={() =>
-                downloadSrtFile(segments, media?.name ?? 'sinhala-captions')
-              }
-              currentTime={currentTime}
-              onTimeUpdate={setCurrentTime}
-              seekTarget={seekTarget}
-              onSeekHandled={() => setSeekTarget(null)}
-            />
+          {/* Active Tab Content (Independently Scrollable) */}
+          <div
+            role="tabpanel"
+            className="min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-4 lg:p-4"
+          >
+            {activeTab === 'media' && (
+              <div className="space-y-3">
+                <UploadZone
+                  media={media}
+                  onFileSelected={handleFileSelected}
+                  onClearMedia={handleClearMedia}
+                  disabled={isTranscribing}
+                />
 
-            <StyleControls
-              style={style}
-              onChange={handleStyleChange}
-              customFonts={customFonts}
-              onUploadCustomFont={handleUploadCustomFont}
-              onDeleteCustomFont={handleDeleteCustomFont}
-            />
-          </div>
+                <EnginePanel
+                  embedded
+                  engine={engine}
+                  onEngineChange={(next) => {
+                    setEngine(next);
+                    setErrorMessage(null);
+                  }}
+                  apiKey={apiKey}
+                  onApiKeyChange={(nextKey) => {
+                    setApiKey(nextKey);
+                    saveGeminiKey(nextKey);
+                  }}
+                  onSaveApiKey={() => saveGeminiKey(apiKey)}
+                  onOpenGuide={() => setGuideOpen(true)}
+                  whisperModel={whisperModel}
+                  onWhisperModelChange={setWhisperModel}
+                  whisperProgress={whisperProgress}
+                  hasMedia={Boolean(media)}
+                  isTranscribing={isTranscribing}
+                  transcribeStatus={transcribeStatus}
+                  transcribePercent={transcribePercent}
+                  errorMessage={errorMessage}
+                  onStartTranscribe={handleStartTranscribe}
+                  onCancelTranscribe={handleCancelTranscribe}
+                />
+              </div>
+            )}
 
-          {/* Right column: Inline Sinhala subtitle editor + export */}
-          <div className="space-y-5 lg:col-span-5">
-            <SubtitleEditor
-              segments={segments}
-              currentTime={currentTime}
-              globalOffsetSec={globalOffsetSec}
-              onChangeGlobalOffset={setGlobalOffsetSec}
-              onChangeSegments={setSegments}
-              onSeekTo={(t) => setSeekTarget(t)}
-            />
+            {activeTab === 'captions' && (
+              <SubtitleEditor
+                embedded
+                segments={segments}
+                currentTime={currentTime}
+                globalOffsetSec={globalOffsetSec}
+                onChangeGlobalOffset={setGlobalOffsetSec}
+                onChangeSegments={setSegments}
+                onSeekTo={(t) => setSeekTarget(t)}
+              />
+            )}
 
-            <ExportPanel media={media} segments={segments} style={style} />
+            {activeTab === 'fonts' && (
+              <FontControls
+                embedded
+                style={style}
+                onChange={handleStyleChange}
+                customFonts={customFonts}
+                onUploadCustomFont={handleUploadCustomFont}
+                onDeleteCustomFont={handleDeleteCustomFont}
+              />
+            )}
+
+            {activeTab === 'style' && (
+              <StyleControls
+                embedded
+                style={style}
+                onChange={handleStyleChange}
+              />
+            )}
+
+            {activeTab === 'export' && (
+              <ExportPanel
+                embedded
+                media={media}
+                segments={segments}
+                style={style}
+              />
+            )}
           </div>
         </div>
       </main>
 
-      <footer className="border-t border-zinc-800/80 bg-zinc-950/90">
-        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-4 py-4 text-xs text-zinc-500 sm:flex-row sm:px-6">
-          <p className="text-center sm:text-left">
-            Sinhala Caption Studio — 100% Client-Side • Zero Server Cost
-          </p>
-
-          <button
-            type="button"
-            data-tally-open="peGxMP"
-            data-tally-layout="modal"
-            data-tally-width="400"
-            data-tally-auto-close="2000"
-            data-tally-hide-title="1"
-            data-tally-overlay="1"
-            style={{ fontFamily: '"Noto Sans Sinhala", sans-serif' }}
-            className="inline-flex items-center gap-2 rounded-xl border border-zinc-700/80 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-accent/50 hover:bg-zinc-800 hover:text-accent-light"
-          >
-            <MessageSquare className="h-3.5 w-3.5 text-accent" />
-            <span>අදහස් / Feedback</span>
-          </button>
-        </div>
-      </footer>
+      {/* Mobile Sticky Bottom Navigation Bar (CapCut / InShot Style) */}
+      <nav
+        role="tablist"
+        aria-label="Mobile studio navigation"
+        className="grid shrink-0 grid-cols-5 border-t border-zinc-800/90 bg-zinc-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
+      >
+        {STUDIO_TABS.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          const isExport = tab.id === 'export';
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setActiveTab(tab.id)}
+              className={`relative flex flex-col items-center justify-center gap-1 py-2 text-[10px] font-semibold transition ${
+                isActive
+                  ? isExport
+                    ? 'text-emerald-400'
+                    : 'text-accent'
+                  : 'text-zinc-400 active:bg-zinc-900'
+              }`}
+            >
+              {isActive && (
+                <span
+                  className={`absolute top-0 h-0.5 w-8 rounded-full ${
+                    isExport ? 'bg-emerald-400' : 'bg-accent'
+                  }`}
+                />
+              )}
+              <div className="relative">
+                <Icon className="h-4 w-4" />
+                {tab.id === 'captions' && segments.length > 0 && (
+                  <span
+                    className={`absolute -right-2.5 -top-1.5 rounded-full px-1 text-[9px] font-bold leading-tight ${
+                      isActive
+                        ? 'bg-accent text-accent-contrast'
+                        : 'bg-zinc-800 text-zinc-300'
+                    }`}
+                  >
+                    {segments.length}
+                  </span>
+                )}
+              </div>
+              <span className="truncate">{tab.mobileLabel}</span>
+            </button>
+          );
+        })}
+      </nav>
 
       <SinhalaApiGuideModal
         open={guideOpen}

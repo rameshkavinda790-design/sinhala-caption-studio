@@ -28,6 +28,7 @@ interface SubtitleEditorProps {
   onChangeGlobalOffset: (nextOffset: number) => void;
   onChangeSegments: (next: CaptionSegment[]) => void;
   onSeekTo: (time: number) => void;
+  embedded?: boolean;
 }
 
 const CREATOR_EMOJIS = ['🔥', '😂', '😱', '❤️', '✨', '👇', '💯', '🙏', '🎬', '⚡'];
@@ -39,6 +40,7 @@ export function SubtitleEditor({
   onChangeGlobalOffset,
   onChangeSegments,
   onSeekTo,
+  embedded = false,
 }: SubtitleEditorProps) {
   const [editingTime, setEditingTime] = useState<{
     id: string;
@@ -206,8 +208,18 @@ export function SubtitleEditor({
       : `${globalOffsetSec.toFixed(1)}s`;
 
   return (
-    <section className="flex flex-col rounded-2xl border border-zinc-800 bg-zinc-900/70">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 px-4 py-3">
+    <section
+      className={
+        embedded
+          ? 'flex flex-col'
+          : 'flex flex-col rounded-2xl border border-zinc-800 bg-zinc-900/70'
+      }
+    >
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 ${
+          embedded ? 'pb-3' : 'px-4 py-3'
+        }`}
+      >
         <div className="flex items-center gap-2">
           <Subtitles className="h-4 w-4 text-accent" />
           <h2 className="text-sm font-semibold text-zinc-100">Sinhala Subtitle Editor</h2>
@@ -325,7 +337,13 @@ export function SubtitleEditor({
           </p>
         </div>
       ) : (
-        <div className="max-h-[480px] space-y-2.5 overflow-y-auto p-3.5">
+        <div
+          className={
+            embedded
+              ? 'space-y-2.5 pt-3'
+              : 'max-h-[480px] space-y-2.5 overflow-y-auto p-3.5'
+          }
+        >
           {segments.map((seg, index) => {
             const isActive = currentTime >= seg.start && currentTime <= seg.end;
             const startValue =

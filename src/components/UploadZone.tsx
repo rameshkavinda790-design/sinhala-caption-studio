@@ -119,25 +119,25 @@ export function UploadZone({
         setIsDragging(false);
         handleFiles(e.dataTransfer.files);
       }}
-      className={`group flex flex-col items-center justify-center rounded-2xl border-2 border-dashed px-4 py-7 text-center transition sm:px-6 ${
+      className={`group flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-3 py-4 text-center transition sm:px-5 sm:py-5 ${
         isDragging
           ? 'border-accent bg-accent/10'
-          : 'border-zinc-800 bg-zinc-900/50 hover:border-zinc-700 hover:bg-zinc-900/80'
+          : 'border-zinc-800 bg-zinc-950/50 hover:border-zinc-700 hover:bg-zinc-900/70'
       } ${disabled ? 'pointer-events-none opacity-60' : ''}`}
     >
-      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-zinc-700/80 bg-zinc-800/80 text-accent transition group-hover:scale-105">
-        <UploadCloud className="h-6 w-6" />
+      <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-700/80 bg-zinc-800/80 text-accent transition group-hover:scale-105">
+        <UploadCloud className="h-5 w-5" />
       </div>
-      <p className="text-sm font-semibold text-zinc-100">
+      <p className="text-xs font-semibold text-zinc-100 sm:text-sm">
         Drop your Sinhala audio or video here
       </p>
-      <p className="mt-1 text-xs text-zinc-400">
+      <p className="mt-1 text-[11px] text-zinc-400 sm:text-xs">
         Supports <span className="font-mono text-zinc-300">.mp4</span>,{' '}
         <span className="font-mono text-zinc-300">.mp3</span>, and{' '}
-        <span className="font-mono text-zinc-300">.wav</span> — audio is extracted locally in your browser
+        <span className="font-mono text-zinc-300">.wav</span> — extracted locally in browser
       </p>
 
-      <div className="mt-4 flex w-full max-w-md flex-col gap-2.5 sm:flex-row sm:justify-center">
+      <div className="mt-3 flex w-full max-w-md flex-col gap-2 sm:flex-row sm:justify-center">
         <button
           type="button"
           disabled={disabled}

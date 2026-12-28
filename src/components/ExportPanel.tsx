@@ -31,9 +31,10 @@ interface ExportPanelProps {
   media: MediaAsset | null;
   segments: CaptionSegment[];
   style: CaptionStyle;
+  embedded?: boolean;
 }
 
-export function ExportPanel({ media, segments, style }: ExportPanelProps) {
+export function ExportPanel({ media, segments, style, embedded = false }: ExportPanelProps) {
   const [quality, setQuality] = useState<ExportQuality>('original');
   const [exportProgress, setExportProgress] = useState<ExportProgressState>({
     active: false,
@@ -111,7 +112,11 @@ export function ExportPanel({ media, segments, style }: ExportPanelProps) {
   };
 
   return (
-    <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 sm:p-5">
+    <section
+      className={
+        embedded ? '' : 'rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 sm:p-5'
+      }
+    >
       <div className="mb-3.5 flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-100">

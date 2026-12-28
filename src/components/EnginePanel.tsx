@@ -10,6 +10,7 @@ import {
   KeyRound,
   Loader2,
   Play,
+  Sparkles,
   Square,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -22,6 +23,7 @@ import { readClipboardApiKey, testGeminiApiKey } from '../services/geminiTranscr
 
 interface EnginePanelProps {
   engine: EngineMode;
+  onEngineChange?: (engine: EngineMode) => void;
   apiKey: string;
   onApiKeyChange: (key: string) => void;
   onSaveApiKey: () => void;
@@ -36,10 +38,12 @@ interface EnginePanelProps {
   errorMessage: string | null;
   onStartTranscribe: () => void;
   onCancelTranscribe: () => void;
+  embedded?: boolean;
 }
 
 export function EnginePanel({
   engine,
+  onEngineChange,
   apiKey,
   onApiKeyChange,
   onSaveApiKey,
@@ -54,6 +58,7 @@ export function EnginePanel({
   errorMessage,
   onStartTranscribe,
   onCancelTranscribe,
+  embedded = false,
 }: EnginePanelProps) {
   const [showKey, setShowKey] = useState(false);
   const [testingKey, setTestingKey] = useState(false);
@@ -85,7 +90,48 @@ export function EnginePanel({
   };
 
   return (
-    <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 sm:p-5">
+    <section
+      className={
+        embedded
+          ? 'rounded-xl border border-zinc-800/90 bg-zinc-950/60 p-3.5'
+          : 'rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 sm:p-5'
+      }
+    >
+      {onEngineChange && (
+        <div
+          role="group"
+          aria-label="Select transcription engine"
+          className="mb-3.5 grid grid-cols-2 gap-1 rounded-xl border border-zinc-800 bg-zinc-900/90 p-1"
+        >
+          <button
+            type="button"
+            disabled={isTranscribing}
+            onClick={() => onEngineChange('gemini')}
+            className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+              engine === 'gemini'
+                ? 'bg-accent text-accent-contrast shadow-sm'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Gemini Transcribe 1</span>
+          </button>
+          <button
+            type="button"
+            disabled={isTranscribing}
+            onClick={() => onEngineChange('whisper')}
+            className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+              engine === 'whisper'
+                ? 'bg-emerald-400 text-zinc-950 shadow-sm'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <Cpu className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Offline Whisper</span>
+          </button>
+        </div>
+      )}
+
       {engine === 'gemini' ? (
         <div className="space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
