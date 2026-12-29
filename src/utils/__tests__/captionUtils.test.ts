@@ -30,6 +30,7 @@ import {
 } from '../canvasRenderer';
 import { convertSinglishToSinhala } from '../singlishConverter';
 import { unicodeToFM } from '../unicodeToFM';
+import { patchWebmDuration, patchWebmHeaderBytes } from '../webmDurationFix';
 import {
   formatAssTimestamp,
   formatSrtTimestamp,
@@ -197,20 +198,87 @@ describe('canvasRenderer layout math', () => {
 
     const mockRecorder = {
       isTypeSupported: vi.fn(
-        (mime: string) => mime === 'video/webm;codecs=vp8,opus' || mime === 'video/mp4'
+        (mime: string) =>
+          mime === 'video/mp4' || mime === 'video/webm;codecs=vp8,opus'
       ),
     };
     vi.stubGlobal('MediaRecorder', mockRecorder);
     try {
-      expect(pickSupportedRecorderFormat()).toEqual({
+      // Prefers MP4 first when natively supported by browser MediaRecorder
+      expect(pickSupportedRecorderFormat(true)).toEqual({ mime: 'video/mp4', ext: 'mp4' });
+      // Video-only (Green Screen) also prefers MP4 cleanly without requiring opus audio codec
+      expect(pickSupportedRecorderFormat(false)).toEqual({ mime: 'video/mp4', ext: 'mp4' });
+
+      // Falls back gracefully to vp8 WebM when MP4 is unavailable
+      mockRecorder.isTypeSupported.mockImplementation(
+        (m: string) => m === 'video/webm;codecs=vp8,opus' || m === 'video/webm'
+      );
+      expect(pickSupportedRecorderFormat(true)).toEqual({
         mime: 'video/webm;codecs=vp8,opus',
         ext: 'webm',
       });
-      mockRecorder.isTypeSupported.mockImplementation((m: string) => m === 'video/mp4');
-      expect(pickSupportedRecorderFormat()).toEqual({ mime: 'video/mp4', ext: 'mp4' });
+      expect(pickSupportedRecorderFormat(false)).toEqual({
+        mime: 'video/webm',
+        ext: 'webm',
+      });
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('webmDurationFix (EBML duration metadata injector)', () => {
+  it('injects Duration (0x4489) into a MediaRecorder WebM missing duration and updates Info/Segment sizes', async () => {
+    // Minimal valid EBML header (1A 45 DF A3, size 4, version=1) + Segment (18 53 80 67) -> Info (15 49 A9 66) -> TimecodeScale=1,000,000
+    const ebmlHeader = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x84, 0x42, 0x86, 0x81, 0x01]);
+    // TimecodeScale (2A D7 B1, size 3 = 0x83, 0x0F 42 40 = 1_000_000 ns)
+    const timecodeScale = new Uint8Array([0x2a, 0xd7, 0xb1, 0x83, 0x0f, 0x42, 0x40]);
+    const infoHeader = new Uint8Array([0x15, 0x49, 0xa9, 0x66, 0x80 | timecodeScale.length]);
+    const fakeCluster = new Uint8Array([0x1f, 0x43, 0xb6, 0x75, 0x82, 0xaa, 0xbb]);
+    const segPayloadLen = infoHeader.length + timecodeScale.length + fakeCluster.length;
+    const segHeader = new Uint8Array([0x18, 0x53, 0x80, 0x67, 0x80 | segPayloadLen]);
+
+    const syntheticWebm = new Uint8Array(
+      ebmlHeader.length +
+        segHeader.length +
+        infoHeader.length +
+        timecodeScale.length +
+        fakeCluster.length
+    );
+    let offset = 0;
+    for (const part of [ebmlHeader, segHeader, infoHeader, timecodeScale, fakeCluster]) {
+      syntheticWebm.set(part, offset);
+      offset += part.length;
+    }
+
+    const patched = patchWebmHeaderBytes(syntheticWebm, 12_500);
+    expect(patched.length).toBe(syntheticWebm.length + 11);
+
+    // Info element size increased by +11 (from 7 -> 18) and Segment size increased by +11
+    const infoSizeIdx = ebmlHeader.length + segHeader.length + 4;
+    expect(patched[infoSizeIdx] & 0x7f).toBe(timecodeScale.length + 11);
+    expect(patched[ebmlHeader.length + 4] & 0x7f).toBe(segPayloadLen + 11);
+
+    // Verify inserted Duration element bytes at Info payload start (0x44 0x89 0x88 + float64(12500))
+    const durPos = infoSizeIdx + 1;
+    expect(patched[durPos]).toBe(0x44);
+    expect(patched[durPos + 1]).toBe(0x89);
+    expect(patched[durPos + 2]).toBe(0x88);
+    const parsedDuration = new DataView(patched.buffer).getFloat64(durPos + 3, false);
+    expect(parsedDuration).toBe(12_500);
+
+    // Overwriting an existing Duration updates float64 in-place without changing byte length
+    const overwritten = patchWebmHeaderBytes(patched, 27_250);
+    expect(overwritten.length).toBe(patched.length);
+    expect(new DataView(overwritten.buffer).getFloat64(durPos + 3, false)).toBe(27_250);
+
+    // Blob wrapper works on webm blobs and passes non-webm blobs through unchanged
+    const webmBlob = new Blob([syntheticWebm], { type: 'video/webm;codecs=vp8' });
+    const fixedBlob = await patchWebmDuration(webmBlob, 5_000);
+    expect(fixedBlob.size).toBe(syntheticWebm.length + 11);
+
+    const mp4Blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'video/mp4' });
+    expect(await patchWebmDuration(mp4Blob, 5_000)).toBe(mp4Blob);
   });
 });
 

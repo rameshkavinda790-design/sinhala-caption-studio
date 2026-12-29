@@ -9,6 +9,7 @@ import type {
 } from '../types/caption';
 import { computeLyricMotion, getTypewriterWordReveal } from './captionAnimations';
 import { unicodeToFM } from './unicodeToFM';
+import { patchWebmDuration } from './webmDurationFix';
 
 export interface BurnInResult {
   blob: Blob;
@@ -111,27 +112,61 @@ export function computeDynamicVideoBitrate(
   return 8_000_000;
 }
 
-const MIME_CANDIDATES = [
+const MIME_CANDIDATES_AV = [
+  { mime: 'video/mp4;codecs=avc1,mp4a.40.2', ext: 'mp4' as const },
+  { mime: 'video/mp4', ext: 'mp4' as const },
   { mime: 'video/webm;codecs=vp8,opus', ext: 'webm' as const },
   { mime: 'video/webm;codecs=vp8', ext: 'webm' as const },
   { mime: 'video/webm', ext: 'webm' as const },
-  { mime: 'video/mp4;codecs=avc1,mp4a.40.2', ext: 'mp4' as const },
-  { mime: 'video/mp4', ext: 'mp4' as const },
 ];
 
-export function pickSupportedRecorderFormat(): { mime: string; ext: 'mp4' | 'webm' } {
+const MIME_CANDIDATES_VIDEO_ONLY = [
+  { mime: 'video/mp4;codecs=avc1', ext: 'mp4' as const },
+  { mime: 'video/mp4', ext: 'mp4' as const },
+  { mime: 'video/webm;codecs=vp8', ext: 'webm' as const },
+  { mime: 'video/webm', ext: 'webm' as const },
+];
+
+export function pickSupportedRecorderFormat(
+  hasAudio = true
+): { mime: string; ext: 'mp4' | 'webm' } {
   if (typeof MediaRecorder === 'undefined') {
     throw new Error('MediaRecorder API is not supported in this browser.');
   }
+  const candidates = hasAudio ? MIME_CANDIDATES_AV : MIME_CANDIDATES_VIDEO_ONLY;
   if (typeof MediaRecorder.isTypeSupported !== 'function') {
     return { mime: 'video/webm', ext: 'webm' };
   }
-  for (const candidate of MIME_CANDIDATES) {
+  for (const candidate of candidates) {
     if (MediaRecorder.isTypeSupported(candidate.mime)) {
       return candidate;
     }
   }
   return { mime: 'video/webm', ext: 'webm' };
+}
+
+type VideoWithRvfc = HTMLVideoElement & {
+  requestVideoFrameCallback?: (
+    callback: (now: DOMHighResTimeStamp, metadata: { mediaTime?: number }) => void
+  ) => number;
+  cancelVideoFrameCallback?: (handle: number) => void;
+};
+
+interface CanvasRenderCache {
+  fontString: string;
+  scaleFactor: number;
+  fontSizePx: number;
+  lineHeight: number;
+  maxTextWidth: number;
+  centerX: number;
+  centerY: number;
+  shadowBlurPx: number;
+  shadowOffsetYPx: number;
+  outlinePx: number;
+  neonGlowBlurPx: number;
+  spaceW: number;
+  wordWidthCache: Map<string, number>;
+  fmWordCache: Map<string, string>;
 }
 
 /**
@@ -150,6 +185,8 @@ export async function exportBurnedInVideo(
   const quality: ExportQuality =
     options.quality ?? (detectedMobile ? '720p' : 'original');
   const backgroundMode: ExportBackgroundMode = options.backgroundMode ?? 'video';
+  const isGreenScreen = backgroundMode === 'greenscreen';
+  const includeAudio = !isGreenScreen;
 
   if (typeof document !== 'undefined' && 'fonts' in document) {
     const isCustomFont = style.fontFamily.startsWith('CustomSinhala_');
@@ -186,7 +223,7 @@ export async function exportBurnedInVideo(
     await document.fonts.ready;
   }
 
-  const format = pickSupportedRecorderFormat();
+  const format = pickSupportedRecorderFormat(includeAudio);
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) {
@@ -197,6 +234,23 @@ export async function exportBurnedInVideo(
   mediaEl.src = media.objectUrl;
   mediaEl.preload = 'auto';
   mediaEl.crossOrigin = 'anonymous';
+  if (media.kind === 'video') {
+    const videoEl = mediaEl as HTMLVideoElement;
+    videoEl.playsInline = true;
+    videoEl.setAttribute('playsinline', '');
+    videoEl.muted = isGreenScreen;
+  }
+
+  // Keep media element subtly mounted in DOM so mobile browsers never throttle decoded frames / RVFC
+  let hostEl: HTMLDivElement | null = null;
+  if (typeof document !== 'undefined' && document.body) {
+    hostEl = document.createElement('div');
+    hostEl.setAttribute('aria-hidden', 'true');
+    hostEl.style.cssText =
+      'position:fixed;bottom:0;right:0;width:1px;height:1px;opacity:0.01;pointer-events:none;overflow:hidden;z-index:-1;';
+    hostEl.appendChild(mediaEl);
+    document.body.appendChild(hostEl);
+  }
 
   await new Promise<void>((resolve, reject) => {
     const onLoaded = () => {
@@ -205,6 +259,7 @@ export async function exportBurnedInVideo(
     };
     const onError = () => {
       cleanupListeners();
+      hostEl?.remove();
       reject(new Error('Failed to load media file for export.'));
     };
     const cleanupListeners = () => {
@@ -240,24 +295,41 @@ export async function exportBurnedInVideo(
     isMobile: detectedMobile,
   });
 
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-  const audioCtx = new AudioCtx();
-  const sourceNode = audioCtx.createMediaElementSource(mediaEl);
-  const destNode = audioCtx.createMediaStreamDestination();
-  sourceNode.connect(destNode);
+  // Precompute style, font string, gradient, and word-measurement caches outside the draw loop
+  const renderCache = createRenderCache(ctx, width, height, style);
+  const posterGradient =
+    media.kind === 'audio' && !isGreenScreen
+      ? createAudioPosterGradient(ctx, width, height)
+      : null;
 
-  // Also send silent output to speaker sink so Chromium keeps the audio clock advancing
-  const silentGain = audioCtx.createGain();
-  silentGain.gain.value = 0;
-  sourceNode.connect(silentGain);
-  silentGain.connect(audioCtx.destination);
+  let audioCtx: AudioContext | null = null;
+  let sourceNode: MediaElementAudioSourceNode | null = null;
+  let destNode: MediaStreamAudioDestinationNode | null = null;
+  let silentGain: GainNode | null = null;
+
+  if (includeAudio) {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    audioCtx = new AudioCtx();
+    sourceNode = audioCtx.createMediaElementSource(mediaEl);
+    destNode = audioCtx.createMediaStreamDestination();
+    sourceNode.connect(destNode);
+
+    // Silent sink keeps Chromium's audio clock advancing without playing loud monitor audio
+    silentGain = audioCtx.createGain();
+    silentGain.gain.value = 0;
+    sourceNode.connect(silentGain);
+    silentGain.connect(audioCtx.destination);
+  }
 
   const canvasStream = canvas.captureStream(30);
+  const captureTrack = canvasStream.getVideoTracks()[0] as
+    | (MediaStreamTrack & { requestFrame?: () => void })
+    | undefined;
   const combinedStream = new MediaStream([
     ...canvasStream.getVideoTracks(),
-    ...destNode.stream.getAudioTracks(),
+    ...(destNode ? destNode.stream.getAudioTracks() : []),
   ]);
 
   let chunks: BlobPart[] = [];
@@ -281,40 +353,54 @@ export async function exportBurnedInVideo(
   };
 
   let rafId = 0;
+  let rvfcId = 0;
   let stopped = false;
 
   const releaseResources = async () => {
     if (stopped) return;
     stopped = true;
     if (rafId) cancelAnimationFrame(rafId);
+    if (rvfcId && media.kind === 'video') {
+      (mediaEl as VideoWithRvfc).cancelVideoFrameCallback?.(rvfcId);
+    }
 
     mediaEl.onended = null;
     mediaEl.pause();
     mediaEl.removeAttribute('src');
     mediaEl.load();
+    hostEl?.remove();
+    hostEl = null;
 
     recorder.ondataavailable = null;
     recorder.onerror = null;
     recorder.onstop = null;
 
     canvasStream.getTracks().forEach((t) => t.stop());
-    destNode.stream.getTracks().forEach((t) => t.stop());
+    destNode?.stream.getTracks().forEach((t) => t.stop());
     combinedStream.getTracks().forEach((t) => t.stop());
 
     // Shrink canvas backing store immediately to free GPU/RAM memory on mobile
     canvas.width = 0;
     canvas.height = 0;
 
+    renderCache.wordWidthCache.clear();
+    renderCache.fmWordCache.clear();
+
     try {
-      sourceNode.disconnect();
-      silentGain.disconnect();
+      sourceNode?.disconnect();
+      silentGain?.disconnect();
     } catch {
       // Ignore already disconnected audio nodes
     }
-    await audioCtx.close().catch(() => {});
+    if (audioCtx) {
+      await audioCtx.close().catch(() => {});
+    }
   };
 
   return new Promise<BurnInResult>((resolve, reject) => {
+    let recordStartWallMs = performance.now();
+    let maxRenderedTimeSec = 0;
+
     const handleAbort = () => {
       if (recorder.state !== 'inactive') {
         try {
@@ -341,16 +427,33 @@ export async function exportBurnedInVideo(
       reject(new Error('MediaRecorder encountered an encoding error during export.'));
     };
 
+    const assetDurationSec =
+      Number.isFinite(mediaEl.duration) && mediaEl.duration > 0
+        ? mediaEl.duration
+        : Number.isFinite(media.duration) && media.duration > 0
+          ? media.duration
+          : 0;
+
     recorder.onstop = () => {
       signal?.removeEventListener('abort', handleAbort);
-      // Free video decoder & canvas GPU backing store first, then materialize final Blob and clear chunk refs
-      void releaseResources().then(() => {
-        const blob = new Blob(chunks, { type: actualMime });
+      const elapsedSec = Math.max(0.2, (performance.now() - recordStartWallMs) / 1000);
+      const resolvedDurationSec =
+        assetDurationSec > 0 ? Math.max(assetDurationSec, maxRenderedTimeSec) : Math.max(elapsedSec, maxRenderedTimeSec);
+      const recordedDurationMs = Math.round(Math.max(200, resolvedDurationSec * 1000));
+
+      void releaseResources().then(async () => {
+        const rawBlob = new Blob(chunks, { type: actualMime });
         chunks.length = 0;
         chunks = [];
+
+        const finalBlob =
+          actualExt === 'webm' || actualMime.toLowerCase().includes('webm')
+            ? await patchWebmDuration(rawBlob, recordedDurationMs)
+            : rawBlob;
+
         onProgress({ active: false, progress: 100, stage: 'Export ready!' });
         resolve({
-          blob,
+          blob: finalBlob,
           extension: actualExt,
           mimeType: actualMime,
           width,
@@ -360,94 +463,137 @@ export async function exportBurnedInVideo(
       });
     };
 
-    const duration = Math.max(0.1, mediaEl.duration || media.duration || 1);
+    const duration = Math.max(0.1, assetDurationSec || 1);
     const bitrateMbps = Number((bitrateBps / 1_000_000).toFixed(1));
-    const modeLabel =
-      backgroundMode === 'greenscreen'
-        ? `Green Screen (${width}×${height})`
-        : `${width}×${height} @ ${bitrateMbps} Mbps`;
+    const modeLabel = isGreenScreen
+      ? `Green Screen (${width}×${height})`
+      : `${width}×${height} @ ${bitrateMbps} Mbps`;
 
-    const FRAME_INTERVAL_MS = 1000 / 30; // Cap rendering at 30 FPS to avoid high-refresh OOM on mobile
-    let lastDrawMs = -Infinity;
-
-    const drawFrame = (now = performance.now()) => {
-      if (stopped) return;
-
-      if (!mediaEl.paused && !mediaEl.ended) {
-        rafId = requestAnimationFrame(drawFrame);
+    let lastReportedPct = -1;
+    const renderFrameAtTime = (currentTime: number) => {
+      if (currentTime > maxRenderedTimeSec) {
+        maxRenderedTimeSec = currentTime;
       }
 
-      if (now - lastDrawMs < FRAME_INTERVAL_MS) {
-        return;
-      }
-      lastDrawMs = now;
-
-      const currentTime = mediaEl.currentTime;
       const pct = Math.min(99, Math.max(3, Math.round((currentTime / duration) * 100)));
-      onProgress({
-        active: true,
-        progress: pct,
-        stage: `Rendering ${modeLabel} (${pct}%)...`,
-      });
+      if (pct !== lastReportedPct) {
+        lastReportedPct = pct;
+        onProgress({
+          active: true,
+          progress: pct,
+          stage: `Rendering ${modeLabel} (${pct}%)...`,
+        });
+      }
 
-      if (backgroundMode === 'greenscreen') {
+      if (isGreenScreen) {
         ctx.fillStyle = '#00FF00';
         ctx.fillRect(0, 0, width, height);
       } else if (media.kind === 'video') {
         ctx.drawImage(mediaEl as HTMLVideoElement, 0, 0, width, height);
-      } else {
-        drawAudioPosterFrame(ctx, width, height, media.name, currentTime, duration);
+      } else if (posterGradient) {
+        drawAudioPosterFrame(
+          ctx,
+          width,
+          height,
+          media.name,
+          currentTime,
+          duration,
+          posterGradient
+        );
       }
 
       const activeSegment = findActiveSegment(segments, currentTime);
       if (activeSegment) {
-        drawStyledSinhalaCaption(ctx, width, height, activeSegment, currentTime, style);
+        drawStyledSinhalaCaption(ctx, activeSegment, currentTime, style, renderCache);
       }
+      captureTrack?.requestFrame?.();
+    };
+
+    // 29ms threshold ensures 60Hz VSync draws consistently at 30 FPS instead of dropping to 20 FPS
+    const FRAME_INTERVAL_MS = 29;
+    let lastDrawMs = -Infinity;
+    const videoWithRvfc = mediaEl as VideoWithRvfc;
+    const useRvfc =
+      media.kind === 'video' &&
+      !isGreenScreen &&
+      typeof videoWithRvfc.requestVideoFrameCallback === 'function';
+
+    const onVideoFrame = (now: DOMHighResTimeStamp, metadata?: { mediaTime?: number }) => {
+      if (stopped) return;
+      if (!mediaEl.paused && !mediaEl.ended && videoWithRvfc.requestVideoFrameCallback) {
+        rvfcId = videoWithRvfc.requestVideoFrameCallback(onVideoFrame);
+      }
+      if (now - lastDrawMs < FRAME_INTERVAL_MS) {
+        return;
+      }
+      lastDrawMs = now;
+      const t =
+        typeof metadata?.mediaTime === 'number' && Number.isFinite(metadata.mediaTime)
+          ? metadata.mediaTime
+          : mediaEl.currentTime;
+      renderFrameAtTime(t);
+    };
+
+    const onRafFrame = (now: DOMHighResTimeStamp) => {
+      if (stopped) return;
+      if (!mediaEl.paused && !mediaEl.ended) {
+        rafId = requestAnimationFrame(onRafFrame);
+      }
+      if (now - lastDrawMs < FRAME_INTERVAL_MS) {
+        return;
+      }
+      lastDrawMs = now;
+      renderFrameAtTime(mediaEl.currentTime);
     };
 
     mediaEl.onended = () => {
+      renderFrameAtTime(duration);
       if (recorder.state !== 'inactive') {
         recorder.stop();
       }
     };
-
-    if (backgroundMode === 'greenscreen') {
-      ctx.fillStyle = '#00FF00';
-      ctx.fillRect(0, 0, width, height);
-    }
 
     onProgress({
       active: true,
       progress: 3,
       stage: `Starting ${modeLabel} render...`,
     });
-    if (audioCtx.state === 'suspended') {
-      void audioCtx.resume();
-    }
-    mediaEl.currentTime = 0;
-    // Collect periodic 1s chunks so mobile browsers do not hold one monolithic un-flushed buffer
-    recorder.start(1000);
-    void mediaEl
-      .play()
-      .then(() => {
-        drawFrame(performance.now());
-      })
-      .catch((err) => {
-        if (recorder.state !== 'inactive') {
-          try {
-            recorder.stop();
-          } catch {
-            // Ignore recorder stop failure
-          }
+
+    const startPlaybackAndRecording = async () => {
+      if (audioCtx && audioCtx.state === 'suspended') {
+        await audioCtx.resume().catch(() => {});
+      }
+      mediaEl.currentTime = 0;
+      renderFrameAtTime(0);
+
+      recordStartWallMs = performance.now();
+      recorder.start(1000);
+
+      await mediaEl.play();
+      if (stopped) return;
+      if (useRvfc && videoWithRvfc.requestVideoFrameCallback) {
+        rvfcId = videoWithRvfc.requestVideoFrameCallback(onVideoFrame);
+      } else {
+        rafId = requestAnimationFrame(onRafFrame);
+      }
+    };
+
+    void startPlaybackAndRecording().catch((err) => {
+      if (recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {
+          // Ignore recorder stop failure
         }
-        chunks = [];
-        void releaseResources();
-        reject(
-          new Error(
-            `Playback failed during export: ${err instanceof Error ? err.message : String(err)}`
-          )
-        );
-      });
+      }
+      chunks = [];
+      void releaseResources();
+      reject(
+        new Error(
+          `Playback failed during export: ${err instanceof Error ? err.message : String(err)}`
+        )
+      );
+    });
   });
 }
 
@@ -480,19 +626,64 @@ function findActiveSegment(segments: CaptionSegment[], time: number): CaptionSeg
   return null;
 }
 
+function createAudioPosterGradient(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number
+): CanvasGradient {
+  const grad = ctx.createLinearGradient(0, 0, width, height);
+  grad.addColorStop(0, '#09090b');
+  grad.addColorStop(0.5, '#111827');
+  grad.addColorStop(1, '#09090b');
+  return grad;
+}
+
+function createRenderCache(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  style: CaptionStyle
+): CanvasRenderCache {
+  const scaleFactor = Math.min(width, height) / 720;
+  const fontSizePx = computeCanvasFontSizePx(style.fontSize, width, height);
+  const lineHeight = fontSizePx * 1.42;
+  const maxTextWidth = width * 0.88;
+  const { x: centerX, y: centerY } = computeCaptionCenter(style, width, height);
+  const fontString = `${style.fontWeight} ${fontSizePx}px "${style.fontFamily}", "Noto Sans Sinhala", sans-serif`;
+
+  ctx.save();
+  ctx.font = fontString;
+  const spaceW = ctx.measureText(' ').width;
+  ctx.restore();
+
+  return {
+    fontString,
+    scaleFactor,
+    fontSizePx,
+    lineHeight,
+    maxTextWidth,
+    centerX,
+    centerY,
+    shadowBlurPx: style.textShadowBlur * scaleFactor,
+    shadowOffsetYPx: Math.min(4, style.textShadowBlur * 0.25) * scaleFactor,
+    outlinePx: style.textOutlineWidth * scaleFactor,
+    neonGlowBlurPx: style.neonGlowBlur * scaleFactor,
+    spaceW,
+    wordWidthCache: new Map<string, number>(),
+    fmWordCache: new Map<string, string>(),
+  };
+}
+
 function drawAudioPosterFrame(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
   title: string,
   currentTime: number,
-  duration: number
+  duration: number,
+  gradient: CanvasGradient
 ): void {
-  const grad = ctx.createLinearGradient(0, 0, width, height);
-  grad.addColorStop(0, '#09090b');
-  grad.addColorStop(0.5, '#111827');
-  grad.addColorStop(1, '#09090b');
-  ctx.fillStyle = grad;
+  ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, width, height);
 
   // Subtle decorative badge
@@ -525,24 +716,29 @@ function drawAudioPosterFrame(
 
 function drawStyledSinhalaCaption(
   ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
   segment: CaptionSegment,
   currentTime: number,
-  style: CaptionStyle
+  style: CaptionStyle,
+  cache: CanvasRenderCache
 ): void {
-  const scaleFactor = Math.min(width, height) / 720;
-  const fontSizePx = computeCanvasFontSizePx(style.fontSize, width, height);
-  const lineHeight = fontSizePx * 1.42;
-  const maxTextWidth = width * 0.88;
-  const { x: centerX, y: centerY } = computeCaptionCenter(style, width, height);
-  const shadowBlurPx = style.textShadowBlur * scaleFactor;
-  const shadowOffsetYPx = Math.min(4, style.textShadowBlur * 0.25) * scaleFactor;
-  const outlinePx = style.textOutlineWidth * scaleFactor;
-  const neonGlowBlurPx = style.neonGlowBlur * scaleFactor;
+  const {
+    fontString,
+    fontSizePx,
+    lineHeight,
+    maxTextWidth,
+    centerX,
+    centerY,
+    shadowBlurPx,
+    shadowOffsetYPx,
+    outlinePx,
+    neonGlowBlurPx,
+    spaceW,
+    wordWidthCache,
+    fmWordCache,
+  } = cache;
 
   ctx.save();
-  ctx.font = `${style.fontWeight} ${fontSizePx}px "${style.fontFamily}", "Noto Sans Sinhala", sans-serif`;
+  ctx.font = fontString;
   ctx.textBaseline = 'middle';
 
   // Build visible words depending on preset
@@ -578,9 +774,16 @@ function drawStyledSinhalaCaption(
     }
   }
 
-  // Convert Unicode Sinhala -> FM Legacy ASCII strictly at render/measurement time
+  // Convert Unicode Sinhala -> FM Legacy ASCII strictly at render/measurement time (cached)
   if (style.legacyFmFont) {
-    displayWords = displayWords.map((w) => ({ ...w, text: unicodeToFM(w.text) }));
+    displayWords = displayWords.map((w) => {
+      let mapped = fmWordCache.get(w.text);
+      if (mapped === undefined) {
+        mapped = unicodeToFM(w.text);
+        fmWordCache.set(w.text, mapped);
+      }
+      return mapped === w.text ? w : { ...w, text: mapped };
+    });
   }
 
   const motion = computeLyricMotion(
@@ -591,14 +794,17 @@ function drawStyledSinhalaCaption(
     fontSizePx
   );
 
-  // Wrap words into lines
-  const spaceW = ctx.measureText(' ').width;
+  // Wrap words into lines using cached glyph width measurements
   const lines: Array<Array<{ word: WordTiming; width: number }>> = [];
   let currentLine: Array<{ word: WordTiming; width: number }> = [];
   let currentLineW = 0;
 
   for (const w of displayWords) {
-    const wWidth = ctx.measureText(w.text).width;
+    let wWidth = wordWidthCache.get(w.text);
+    if (wWidth === undefined) {
+      wWidth = ctx.measureText(w.text).width;
+      wordWidthCache.set(w.text, wWidth);
+    }
     const needed = currentLine.length === 0 ? wWidth : currentLineW + spaceW + wWidth;
     if (needed > maxTextWidth && currentLine.length > 0) {
       lines.push(currentLine);

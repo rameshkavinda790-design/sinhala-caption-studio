@@ -111,13 +111,15 @@ export function ExportPanel({ media, segments, style, embedded = false }: Export
       );
 
       const url = URL.createObjectURL(result.blob);
-      const baseName = media.name.replace(/\.[^/.]+$/, '') || 'sinhala-captioned';
-      const suffix =
-        backgroundMode === 'greenscreen' ? 'captions-greenscreen' : 'captioned';
+      const baseName = media.name.replace(/\.[^/.]+$/, '') || 'sinhala';
+      const fileName =
+        backgroundMode === 'greenscreen'
+          ? `${baseName}-greenscreen-captions.${result.extension}`
+          : `${baseName}-captioned.${result.extension}`;
 
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${baseName}-${suffix}.${result.extension}`;
+      a.download = fileName;
       document.body.appendChild(a);
       a.click();
       a.remove();
