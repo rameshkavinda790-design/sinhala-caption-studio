@@ -147,7 +147,7 @@ async function exportWithMediaRecorder(
   const includeAudio = !isGreenScreen;
 
   await ensureExportFontsReady(segments, style, (stage) =>
-    onProgress({ active: true, progress: 2, stage })
+    onProgress({ active: true, progress: 2, stage, engineLabel: 'MediaRecorder' })
   );
 
   const format = pickSupportedRecorderFormat(includeAudio);
@@ -307,6 +307,7 @@ async function exportWithMediaRecorder(
 
     renderCache.wordWidthCache.clear();
     renderCache.fmWordCache.clear();
+    renderCache.cueLayoutCache.clear();
 
     try {
       sourceNode?.disconnect();
@@ -375,7 +376,12 @@ async function exportWithMediaRecorder(
             ? await patchWebmDuration(rawBlob, recordedDurationMs)
             : rawBlob;
 
-        onProgress({ active: false, progress: 100, stage: 'Export ready!' });
+        onProgress({
+          active: false,
+          progress: 100,
+          stage: 'Export ready!',
+          engineLabel: 'MediaRecorder',
+        });
         resolve({
           blob: finalBlob,
           extension: actualExt,
@@ -406,6 +412,7 @@ async function exportWithMediaRecorder(
           active: true,
           progress: pct,
           stage: `Rendering ${modeLabel} (${pct}%)...`,
+          engineLabel: 'MediaRecorder',
         });
       }
 
@@ -433,7 +440,7 @@ async function exportWithMediaRecorder(
       captureTrack?.requestFrame?.();
     };
 
-    const FRAME_INTERVAL_MS = 29;
+    const FRAME_INTERVAL_MS = 1000 / 30;
     let lastDrawMs = -Infinity;
     const videoWithRvfc = mediaEl as VideoWithRvfc;
     const useRvfc =
@@ -446,7 +453,7 @@ async function exportWithMediaRecorder(
       if (!mediaEl.paused && !mediaEl.ended && videoWithRvfc.requestVideoFrameCallback) {
         rvfcId = videoWithRvfc.requestVideoFrameCallback(onVideoFrame);
       }
-      if (now - lastDrawMs < FRAME_INTERVAL_MS) {
+      if (now - lastDrawMs + 4 < FRAME_INTERVAL_MS) {
         return;
       }
       lastDrawMs = now;
@@ -462,7 +469,7 @@ async function exportWithMediaRecorder(
       if (!mediaEl.paused && !mediaEl.ended) {
         rafId = requestAnimationFrame(onRafFrame);
       }
-      if (now - lastDrawMs < FRAME_INTERVAL_MS) {
+      if (now - lastDrawMs + 4 < FRAME_INTERVAL_MS) {
         return;
       }
       lastDrawMs = now;
@@ -476,10 +483,14 @@ async function exportWithMediaRecorder(
       }
     };
 
+    console.info(
+      `[Sinhala Caption Studio] Export encoder: MediaRecorder Fallback (${actualMime}, ${width}x${height} @ ${bitrateMbps} Mbps)`
+    );
     onProgress({
       active: true,
       progress: 3,
       stage: `Starting ${modeLabel} render...`,
+      engineLabel: 'MediaRecorder',
     });
 
     const startPlaybackAndRecording = async () => {

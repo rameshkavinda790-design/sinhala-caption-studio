@@ -270,12 +270,25 @@ export function ExportPanel({ media, segments, style, embedded = false }: Export
 
       {exportProgress.active && (
         <div className="mt-3 space-y-1.5 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
-          <div className="flex items-center justify-between text-xs">
-            <span className="flex items-center gap-1.5 text-zinc-200">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
-              <span>{exportProgress.stage}</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="flex min-w-0 items-center gap-1.5 text-zinc-200">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-400" />
+              <span className="truncate">{exportProgress.stage}</span>
             </span>
-            <span className="font-mono text-emerald-300">{exportProgress.progress}%</span>
+            <div className="flex items-center gap-2">
+              {exportProgress.engineLabel && (
+                <span
+                  className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                    exportProgress.engineLabel === 'WebCodecs MP4'
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                      : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                  }`}
+                >
+                  Engine: {exportProgress.engineLabel}
+                </span>
+              )}
+              <span className="font-mono text-emerald-300">{exportProgress.progress}%</span>
+            </div>
           </div>
           <div className="h-2 overflow-hidden rounded-full bg-zinc-800">
             <div
@@ -289,6 +302,21 @@ export function ExportPanel({ media, segments, style, embedded = false }: Export
           >
             වීඩියෝ එක ලැග් නොවී, හොඳම quality එකෙන් හදමින් පවතී — කරුණාකර මෙම tab එක වසන්න එපා.
           </p>
+        </div>
+      )}
+
+      {!exportProgress.active && exportProgress.engineLabel && !exportError && (
+        <div className="mt-2.5 flex items-center justify-between rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-1.5 text-[11px] text-zinc-400">
+          <span>{exportProgress.stage}</span>
+          <span
+            className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+              exportProgress.engineLabel === 'WebCodecs MP4'
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+            }`}
+          >
+            Engine: {exportProgress.engineLabel}
+          </span>
         </div>
       )}
 

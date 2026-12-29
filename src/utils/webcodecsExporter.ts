@@ -67,26 +67,36 @@ export async function pickSupportedAvcConfig(
             ? ['32', '33']
             : ['33', '34'];
 
-  const profiles = ['4D00', '4200', '6400'];
+  // Prefer Baseline (4200/42E0) before Main/High so encoders emit monotonic non-reordered frames cleanly
+  const profiles = ['4200', '42E0', '4D00', '6400'];
+  const latencyModes: Array<'quality' | undefined> = ['quality', undefined];
 
-  for (const level of levelCandidates) {
-    for (const profile of profiles) {
-      const codec = `avc1.${profile}${level}`;
-      const config: VideoEncoderConfig = {
-        codec,
-        width,
-        height,
-        bitrate,
-        framerate: fps,
-        avc: { format: 'avc' },
-      };
-      try {
-        const support = await VideoEncoder.isConfigSupported(config);
-        if (support.supported) {
-          return support.config ?? config;
+  for (const latencyMode of latencyModes) {
+    for (const level of levelCandidates) {
+      for (const profile of profiles) {
+        const codec = `avc1.${profile}${level}`;
+        const config: VideoEncoderConfig = {
+          codec,
+          width,
+          height,
+          bitrate,
+          framerate: fps,
+          ...(latencyMode ? { latencyMode } : {}),
+          avc: { format: 'avc' },
+        };
+        try {
+          const support = await VideoEncoder.isConfigSupported(config);
+          if (support.supported) {
+            return {
+              ...config,
+              ...(support.config ?? {}),
+              latencyMode: latencyMode ?? config.latencyMode,
+              avc: { format: 'avc' },
+            };
+          }
+        } catch {
+          // Probe next profile/level
         }
-      } catch {
-        // Probe next profile/level
       }
     }
   }
@@ -293,7 +303,7 @@ export async function exportWithWebCodecsMp4(
   const fps = 30;
 
   await ensureExportFontsReady(segments, style, (stage) =>
-    onProgress({ active: true, progress: 2, stage })
+    onProgress({ active: true, progress: 2, stage, engineLabel: 'WebCodecs MP4' })
   );
   throwIfAborted(signal);
 
@@ -304,6 +314,7 @@ export async function exportWithWebCodecsMp4(
   }
 
   let videoEl: HTMLVideoElement | null = null;
+  let hostEl: HTMLDivElement | null = null;
   let rawDurationSec = media.duration || 0;
   let width = 1280;
   let height = 720;
@@ -315,6 +326,8 @@ export async function exportWithWebCodecsMp4(
       videoEl.load();
       videoEl = null;
     }
+    hostEl?.remove();
+    hostEl = null;
     canvas.width = 0;
     canvas.height = 0;
   };
@@ -328,6 +341,15 @@ export async function exportWithWebCodecsMp4(
       el.playsInline = true;
       el.setAttribute('playsinline', '');
       videoEl = el;
+
+      if (typeof document !== 'undefined' && document.body) {
+        hostEl = document.createElement('div');
+        hostEl.setAttribute('aria-hidden', 'true');
+        hostEl.style.cssText =
+          'position:fixed;bottom:0;right:0;width:1px;height:1px;opacity:0.01;pointer-events:none;overflow:hidden;z-index:-1;';
+        hostEl.appendChild(el);
+        document.body.appendChild(hostEl);
+      }
 
       await new Promise<void>((resolve, reject) => {
         const readyEvent = isGreenScreen ? 'loadedmetadata' : 'loadeddata';
@@ -369,6 +391,8 @@ export async function exportWithWebCodecsMp4(
       if (isGreenScreen) {
         el.removeAttribute('src');
         el.load();
+        hostEl?.remove();
+        hostEl = null;
         videoEl = null;
       }
     } else {
@@ -399,7 +423,12 @@ export async function exportWithWebCodecsMp4(
     let preparedAudio: AudioBuffer | null = null;
     let audioChoice: SupportedAudioEncoderChoice | null = null;
     if (!isGreenScreen) {
-      onProgress({ active: true, progress: 4, stage: 'Preparing audio track for MP4...' });
+      onProgress({
+        active: true,
+        progress: 4,
+        stage: 'Preparing audio track for MP4...',
+        engineLabel: 'WebCodecs MP4',
+      });
       const decoded = await decodeAndPrepareAudio(media.file, detectedMobile);
       throwIfAborted(signal);
       if (decoded) {
@@ -463,6 +492,9 @@ export async function exportWithWebCodecsMp4(
         fatalEncoderError = err instanceof Error ? err : new Error(String(err));
       },
     });
+    console.info(
+      `[Sinhala Caption Studio] Export encoder: WebCodecs MP4 (${videoConfig.codec}, ${width}x${height} @ ${fps}fps, latencyMode=${videoConfig.latencyMode ?? 'default'})`
+    );
     videoEncoder.configure(videoConfig);
 
     // 1. Offline encode audio track first and release PCM AudioBuffer immediately to minimize peak RAM
@@ -526,7 +558,7 @@ export async function exportWithWebCodecsMp4(
     // 2. Offline frame-by-frame video encode loop
     const finalDurationSec = Math.max(0.2, rawDurationSec || durationSec);
     const totalFrames = Math.max(1, Math.ceil(finalDurationSec * fps));
-    const frameDurationUs = Math.round(1_000_000 / fps);
+    const frameDurationUs = Math.round((1 / fps) * 1_000_000);
     const bitrateMbps = Number((bitrateBps / 1_000_000).toFixed(1));
     const modeLabel = isGreenScreen
       ? `Green Screen (${width}×${height})`
@@ -547,6 +579,7 @@ export async function exportWithWebCodecsMp4(
             active: true,
             progress: pct,
             stage: `Encoding MP4 ${modeLabel} (${pct}%)...`,
+            engineLabel: 'WebCodecs MP4',
           });
         }
 
@@ -602,6 +635,7 @@ export async function exportWithWebCodecsMp4(
         active: true,
         progress: 99,
         stage: 'Finalizing MP4 metadata...',
+        engineLabel: 'WebCodecs MP4',
       });
       await videoEncoder.flush();
       muxer.finalize();
@@ -610,8 +644,14 @@ export async function exportWithWebCodecsMp4(
       target = null;
       renderCache.wordWidthCache.clear();
       renderCache.fmWordCache.clear();
+      renderCache.cueLayoutCache.clear();
 
-      onProgress({ active: false, progress: 100, stage: 'Export ready!' });
+      onProgress({
+        active: false,
+        progress: 100,
+        stage: 'Export ready!',
+        engineLabel: 'WebCodecs MP4',
+      });
       return {
         blob: mp4Blob,
         extension: 'mp4',

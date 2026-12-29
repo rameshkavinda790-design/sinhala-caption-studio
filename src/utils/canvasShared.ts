@@ -9,6 +9,13 @@ import { unicodeToFM } from './unicodeToFM';
 
 export const MOBILE_SAFE_BITRATE_BPS = 2_500_000;
 
+export interface CachedCueLayout {
+  signature: string;
+  lines: Array<Array<{ word: WordTiming; width: number }>>;
+  totalBlockH: number;
+  widestLineW: number;
+}
+
 export interface CanvasRenderCache {
   fontString: string;
   scaleFactor: number;
@@ -24,6 +31,7 @@ export interface CanvasRenderCache {
   spaceW: number;
   wordWidthCache: Map<string, number>;
   fmWordCache: Map<string, string>;
+  cueLayoutCache: Map<string, CachedCueLayout>;
 }
 
 /**
@@ -225,6 +233,7 @@ export function createRenderCache(
     spaceW,
     wordWidthCache: new Map<string, number>(),
     fmWordCache: new Map<string, string>(),
+    cueLayoutCache: new Map<string, CachedCueLayout>(),
   };
 }
 
@@ -287,55 +296,107 @@ export function drawStyledSinhalaCaption(
     spaceW,
     wordWidthCache,
     fmWordCache,
+    cueLayoutCache,
   } = cache;
 
   ctx.save();
   ctx.font = fontString;
   ctx.textBaseline = 'middle';
 
-  let displayWords: WordTiming[] =
+  const baseWords: WordTiming[] =
     segment.words.length > 0
       ? segment.words
       : [{ text: segment.text, start: segment.start, end: segment.end }];
 
   let popScale = 1;
+  let cueCacheKey = segment.id;
+  let displayWords: WordTiming[] = baseWords;
+
   if (style.preset === 'pop') {
     const activeIdx = Math.max(
       0,
-      displayWords.findIndex((w) => currentTime >= w.start && currentTime <= w.end)
+      baseWords.findIndex((w) => currentTime >= w.start && currentTime <= w.end)
     );
     const groupIdx = Math.floor(activeIdx / 2);
     const sliceStart = groupIdx * 2;
-    displayWords = displayWords.slice(sliceStart, sliceStart + 2);
+    cueCacheKey = `${segment.id}:pop:${sliceStart}`;
+    displayWords = baseWords.slice(sliceStart, sliceStart + 2);
     const groupStart = displayWords[0]?.start ?? segment.start;
     const elapsed = Math.max(0, currentTime - groupStart);
     popScale = elapsed < 0.14 ? 0.84 + (elapsed / 0.14) * 0.22 : 1.0;
   } else if (style.preset === 'typewriter') {
     const revealed: WordTiming[] = [];
-    for (const w of displayWords) {
+    for (const w of baseWords) {
       const rev = getTypewriterWordReveal(w, currentTime);
       if (rev.visible && rev.text) {
         revealed.push({ ...w, text: rev.text });
       }
     }
-    displayWords = revealed;
-    if (displayWords.length === 0) {
+    if (revealed.length === 0) {
       ctx.restore();
       return;
     }
+    displayWords = revealed;
+    cueCacheKey = `${segment.id}:tw:${revealed.map((w) => w.text).join(' ')}`;
   }
 
-  // Convert Unicode Sinhala -> FM Legacy ASCII strictly at render/measurement time (cached)
-  if (style.legacyFmFont) {
-    displayWords = displayWords.map((w) => {
-      let mapped = fmWordCache.get(w.text);
-      if (mapped === undefined) {
-        mapped = unicodeToFM(w.text);
-        fmWordCache.set(w.text, mapped);
+  const signature = `${segment.text}|${style.legacyFmFont}|${displayWords.length}`;
+  let cachedLayout = cueLayoutCache.get(cueCacheKey);
+
+  if (!cachedLayout || cachedLayout.signature !== signature) {
+    // Convert Unicode Sinhala -> FM Legacy ASCII strictly at render/measurement time (cached)
+    const renderedWords = style.legacyFmFont
+      ? displayWords.map((w) => {
+          let mapped = fmWordCache.get(w.text);
+          if (mapped === undefined) {
+            mapped = unicodeToFM(w.text);
+            fmWordCache.set(w.text, mapped);
+          }
+          return mapped === w.text ? w : { ...w, text: mapped };
+        })
+      : displayWords;
+
+    const lines: Array<Array<{ word: WordTiming; width: number }>> = [];
+    let currentLine: Array<{ word: WordTiming; width: number }> = [];
+    let currentLineW = 0;
+
+    for (const w of renderedWords) {
+      let wWidth = wordWidthCache.get(w.text);
+      if (wWidth === undefined) {
+        wWidth = ctx.measureText(w.text).width;
+        wordWidthCache.set(w.text, wWidth);
       }
-      return mapped === w.text ? w : { ...w, text: mapped };
-    });
+      const needed = currentLine.length === 0 ? wWidth : currentLineW + spaceW + wWidth;
+      if (needed > maxTextWidth && currentLine.length > 0) {
+        lines.push(currentLine);
+        currentLine = [{ word: w, width: wWidth }];
+        currentLineW = wWidth;
+      } else {
+        currentLine.push({ word: w, width: wWidth });
+        currentLineW = needed;
+      }
+    }
+    if (currentLine.length > 0) {
+      lines.push(currentLine);
+    }
+
+    const totalBlockH = lines.length * lineHeight;
+    const widestLineW = Math.max(
+      ...lines.map((line) =>
+        line.reduce((sum, item, idx) => sum + item.width + (idx > 0 ? spaceW : 0), 0)
+      )
+    );
+
+    cachedLayout = {
+      signature,
+      lines,
+      totalBlockH,
+      widestLineW,
+    };
+    cueLayoutCache.set(cueCacheKey, cachedLayout);
   }
+
+  const { lines, totalBlockH, widestLineW } = cachedLayout;
 
   const motion = computeLyricMotion(
     style.preset,
@@ -343,36 +404,6 @@ export function drawStyledSinhalaCaption(
     segment.end,
     currentTime,
     fontSizePx
-  );
-
-  // Wrap words into lines using cached glyph width measurements
-  const lines: Array<Array<{ word: WordTiming; width: number }>> = [];
-  let currentLine: Array<{ word: WordTiming; width: number }> = [];
-  let currentLineW = 0;
-
-  for (const w of displayWords) {
-    let wWidth = wordWidthCache.get(w.text);
-    if (wWidth === undefined) {
-      wWidth = ctx.measureText(w.text).width;
-      wordWidthCache.set(w.text, wWidth);
-    }
-    const needed = currentLine.length === 0 ? wWidth : currentLineW + spaceW + wWidth;
-    if (needed > maxTextWidth && currentLine.length > 0) {
-      lines.push(currentLine);
-      currentLine = [{ word: w, width: wWidth }];
-      currentLineW = wWidth;
-    } else {
-      currentLine.push({ word: w, width: wWidth });
-      currentLineW = needed;
-    }
-  }
-  if (currentLine.length > 0) {
-    lines.push(currentLine);
-  }
-
-  const totalBlockH = lines.length * lineHeight;
-  const widestLineW = Math.max(
-    ...lines.map((line) => line.reduce((sum, item, idx) => sum + item.width + (idx > 0 ? spaceW : 0), 0))
   );
 
   ctx.translate(centerX, centerY + motion.offsetYPx);

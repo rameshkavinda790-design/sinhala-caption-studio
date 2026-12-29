@@ -293,7 +293,7 @@ describe('webcodecsExporter (AVC profile selection & graceful detection)', () =>
     expect(await pickSupportedAvcConfig(1280, 720, 2_500_000, 30)).toBeNull();
 
     const isConfigSupported = vi.fn(async (cfg: VideoEncoderConfig) => ({
-      supported: cfg.codec === 'avc1.4D002A',
+      supported: cfg.codec === 'avc1.42002A' || cfg.codec === 'avc1.4D002A',
       config: cfg,
     }));
     vi.stubGlobal('VideoEncoder', { isConfigSupported });
@@ -301,7 +301,9 @@ describe('webcodecsExporter (AVC profile selection & graceful detection)', () =>
     try {
       expect(canUseWebCodecsExport()).toBe(true);
       const chosen1080 = await pickSupportedAvcConfig(1080, 1920, 15_000_000, 30);
-      expect(chosen1080?.codec).toBe('avc1.4D002A');
+      // Prefers B-frame-free Baseline 4200 with latencyMode: 'quality' before Main/High profiles
+      expect(chosen1080?.codec).toBe('avc1.42002A');
+      expect(chosen1080?.latencyMode).toBe('quality');
       expect(chosen1080?.avc).toEqual({ format: 'avc' });
     } finally {
       vi.unstubAllGlobals();

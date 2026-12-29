@@ -99,8 +99,11 @@ export interface WhisperProgressState {
   backend?: 'webgpu' | 'wasm';
 }
 
+export type ExportEngineLabel = 'WebCodecs MP4' | 'MediaRecorder';
+
 export interface ExportProgressState {
   active: boolean;
   progress: number; // 0..100
   stage: string;
+  engineLabel?: ExportEngineLabel;
 }
