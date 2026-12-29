@@ -30,6 +30,10 @@ import {
 } from '../canvasRenderer';
 import { convertSinglishToSinhala } from '../singlishConverter';
 import { unicodeToFM } from '../unicodeToFM';
+import {
+  canUseWebCodecsExport,
+  pickSupportedAvcConfig,
+} from '../webcodecsExporter';
 import { patchWebmDuration, patchWebmHeaderBytes } from '../webmDurationFix';
 import {
   formatAssTimestamp,
@@ -279,6 +283,29 @@ describe('webmDurationFix (EBML duration metadata injector)', () => {
 
     const mp4Blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'video/mp4' });
     expect(await patchWebmDuration(mp4Blob, 5_000)).toBe(mp4Blob);
+  });
+});
+
+describe('webcodecsExporter (AVC profile selection & graceful detection)', () => {
+  it('returns false when VideoEncoder is unavailable and probes H.264 AVC levels cleanly when present', async () => {
+    vi.stubGlobal('VideoEncoder', undefined);
+    expect(canUseWebCodecsExport()).toBe(false);
+    expect(await pickSupportedAvcConfig(1280, 720, 2_500_000, 30)).toBeNull();
+
+    const isConfigSupported = vi.fn(async (cfg: VideoEncoderConfig) => ({
+      supported: cfg.codec === 'avc1.4D002A',
+      config: cfg,
+    }));
+    vi.stubGlobal('VideoEncoder', { isConfigSupported });
+    vi.stubGlobal('VideoFrame', class MockVideoFrame {});
+    try {
+      expect(canUseWebCodecsExport()).toBe(true);
+      const chosen1080 = await pickSupportedAvcConfig(1080, 1920, 15_000_000, 30);
+      expect(chosen1080?.codec).toBe('avc1.4D002A');
+      expect(chosen1080?.avc).toEqual({ format: 'avc' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

@@ -283,8 +283,11 @@ export function ExportPanel({ media, segments, style, embedded = false }: Export
               style={{ width: `${Math.min(100, Math.max(3, exportProgress.progress))}%` }}
             />
           </div>
-          <p className="text-[11px] text-zinc-500">
-            Keep this tab visible while <code className="text-zinc-400">&lt;canvas&gt; + MediaRecorder</code> encodes in real time.
+          <p
+            className="text-[11px] leading-relaxed text-zinc-300"
+            style={{ fontFamily: '"Noto Sans Sinhala", sans-serif' }}
+          >
+            වීඩියෝ එක ලැග් නොවී, හොඳම quality එකෙන් හදමින් පවතී — කරුණාකර මෙම tab එක වසන්න එපා.
           </p>
         </div>
       )}
