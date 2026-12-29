@@ -20,6 +20,7 @@ import {
   computeDynamicVideoBitrate,
   computeExportDimensions,
   exportBurnedInVideo,
+  isMobileDevice,
 } from '../utils/canvasRenderer';
 import {
   downloadAssFile,
@@ -35,7 +36,10 @@ interface ExportPanelProps {
 }
 
 export function ExportPanel({ media, segments, style, embedded = false }: ExportPanelProps) {
-  const [quality, setQuality] = useState<ExportQuality>('original');
+  const [mobileSafeDevice] = useState<boolean>(() => isMobileDevice());
+  const [quality, setQuality] = useState<ExportQuality>(() =>
+    mobileSafeDevice ? '720p' : 'original'
+  );
   const [exportProgress, setExportProgress] = useState<ExportProgressState>({
     active: false,
     progress: 0,
@@ -50,17 +54,38 @@ export function ExportPanel({ media, segments, style, embedded = false }: Export
   const targetSummary = useMemo(() => {
     if (!media) return null;
     if (media.kind === 'video' && media.width && media.height) {
-      const dims = computeExportDimensions(media.width, media.height, quality);
-      const mbps = Math.round(computeDynamicVideoBitrate(dims.width, dims.height) / 1_000_000);
-      return `${dims.width}×${dims.height} • ${mbps} Mbps`;
+      const dims = computeExportDimensions(
+        media.width,
+        media.height,
+        quality,
+        mobileSafeDevice
+      );
+      const mbps = Number(
+        (
+          computeDynamicVideoBitrate(dims.width, dims.height, {
+            quality,
+            isMobile: mobileSafeDevice,
+          }) / 1_000_000
+        ).toFixed(1)
+      );
+      return `${dims.width}×${dims.height} • ${mbps} Mbps • 30 FPS`;
     }
-    const audioDims =
-      quality === '1080p' ? { width: 1920, height: 1080 } : { width: 1280, height: 720 };
-    const mbps = Math.round(
-      computeDynamicVideoBitrate(audioDims.width, audioDims.height) / 1_000_000
+    const audioDims = computeExportDimensions(
+      quality === '1080p' ? 1920 : 1280,
+      quality === '1080p' ? 1080 : 720,
+      quality,
+      mobileSafeDevice
     );
-    return `${audioDims.width}×${audioDims.height} • ${mbps} Mbps`;
-  }, [media, quality]);
+    const mbps = Number(
+      (
+        computeDynamicVideoBitrate(audioDims.width, audioDims.height, {
+          quality,
+          isMobile: mobileSafeDevice,
+        }) / 1_000_000
+      ).toFixed(1)
+    );
+    return `${audioDims.width}×${audioDims.height} • ${mbps} Mbps • 30 FPS`;
+  }, [media, mobileSafeDevice, quality]);
 
   const assResolution = useMemo(() => {
     if (media?.kind === 'video' && media.width && media.height) {
@@ -82,7 +107,7 @@ export function ExportPanel({ media, segments, style, embedded = false }: Export
         style,
         setExportProgress,
         controller.signal,
-        { quality, backgroundMode }
+        { quality, backgroundMode, isMobile: mobileSafeDevice }
       );
 
       const url = URL.createObjectURL(result.blob);
@@ -96,7 +121,7 @@ export function ExportPanel({ media, segments, style, embedded = false }: Export
       document.body.appendChild(a);
       a.click();
       a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
         setExportError(err instanceof Error ? err.message : 'Video export failed.');
@@ -129,16 +154,17 @@ export function ExportPanel({ media, segments, style, embedded = false }: Export
         </div>
 
         {/* Quality Selector */}
-        <div className="flex flex-col items-end gap-1">
+        <div className="flex w-full flex-col items-start gap-1 sm:w-auto sm:items-end">
           <select
             aria-label="Export video resolution quality"
             disabled={exportProgress.active}
             value={quality}
             onChange={(e) => setQuality(e.target.value as ExportQuality)}
-            className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs font-medium text-zinc-100 focus:border-emerald-400 focus:outline-none disabled:opacity-50"
+            className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs font-medium text-zinc-100 focus:border-emerald-400 focus:outline-none disabled:opacity-50 sm:w-auto"
           >
-            <option value="original">Original Resolution (Native / 2K / 4K)</option>
-            <option value="1080p">1080p Fast (Low RAM)</option>
+            <option value="720p">Fast / Mobile Safe (720p)</option>
+            <option value="1080p">High Quality (1080p)</option>
+            <option value="original">High Quality (Original / 2K / 4K)</option>
           </select>
           {targetSummary && (
             <span className="font-mono text-[10px] text-zinc-400">{targetSummary}</span>
@@ -226,7 +252,17 @@ export function ExportPanel({ media, segments, style, embedded = false }: Export
         )}
       </div>
 
-      <p className="mt-2.5 text-[11px] text-zinc-500">
+      <p
+        className="mt-2.5 rounded-xl border border-amber-400/20 bg-amber-400/5 px-3 py-2 text-[11px] leading-relaxed text-zinc-300"
+        style={{ fontFamily: '"Noto Sans Sinhala", sans-serif' }}
+      >
+        වීඩියෝ එක දිග වැඩි නම් හෝ 99% දී crash වුණොත්{' '}
+        <span className="font-semibold text-amber-300">&apos;720p Mobile Safe&apos;</span> තෝරන්න — නැත්නම්{' '}
+        <span className="font-semibold text-emerald-300">&apos;Green Screen&apos;</span> හෝ{' '}
+        <span className="font-semibold text-amber-300">&apos;.SRT&apos;</span> export කරලා CapCut වලින් දාගන්න.
+      </p>
+
+      <p className="mt-2 text-[11px] text-zinc-500">
         Pro tip: Drop the <span className="text-emerald-300">Green Screen Overlay</span> onto your original 2K/4K timeline in CapCut or Premiere Pro and key out <code className="text-zinc-400">#00FF00</code> for zero quality loss.
       </p>
 

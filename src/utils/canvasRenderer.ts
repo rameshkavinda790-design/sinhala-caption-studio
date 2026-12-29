@@ -22,47 +22,80 @@ export interface BurnInResult {
 export interface VideoExportOptions {
   quality?: ExportQuality;
   backgroundMode?: ExportBackgroundMode;
+  isMobile?: boolean;
+}
+
+export const MOBILE_SAFE_BITRATE_BPS = 2_500_000;
+
+/**
+ * Detects mobile devices (phones/tablets) via User-Agent or small viewport width.
+ */
+export function isMobileDevice(): boolean {
+  if (typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+    return true;
+  }
+  if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth <= 768) {
+    return true;
+  }
+  return false;
 }
 
 /**
  * Computes export canvas dimensions for video or audio assets.
- * 'original' preserves exact native videoWidth x videoHeight (1080p/2K/4K).
- * '1080p' downscales smoothly to <=1080p short edge for low-RAM stability.
+ * - '720p' (or mobile devices): caps max frame size to 720p (1280x720 / 720x1280) keeping aspect ratio.
+ * - '1080p': caps smoothly to <=1080p short edge for desktop low-RAM stability.
+ * - 'original' (desktop only): preserves exact native videoWidth x videoHeight (1080p/2K/4K).
  */
 export function computeExportDimensions(
   rawWidth: number,
   rawHeight: number,
-  quality: ExportQuality
+  quality: ExportQuality,
+  forceMobileCap = false
 ): { width: number; height: number } {
   const safeW = Math.max(2, Math.round(rawWidth));
   const safeH = Math.max(2, Math.round(rawHeight));
 
-  if (quality === 'original') {
+  const effectiveQuality: ExportQuality =
+    forceMobileCap || quality === '720p' ? '720p' : quality;
+
+  if (effectiveQuality === 'original') {
     return { width: safeW, height: safeH };
   }
 
+  const maxShort = effectiveQuality === '720p' ? 720 : 1080;
+  const maxLong = effectiveQuality === '720p' ? 1280 : 1920;
+
   const shortEdge = Math.min(safeW, safeH);
   const longEdge = Math.max(safeW, safeH);
-  const scale = Math.min(1, 1080 / shortEdge, 1920 / longEdge);
+  const scale = Math.min(1, maxShort / shortEdge, maxLong / longEdge);
 
   if (scale >= 1) {
     return { width: safeW, height: safeH };
   }
 
   return {
-    width: Math.max(320, Math.round((safeW * scale) / 2) * 2),
+    width: Math.max(240, Math.round((safeW * scale) / 2) * 2),
     height: Math.max(240, Math.round((safeH * scale) / 2) * 2),
   };
 }
 
 /**
- * Scales MediaRecorder video bitrate based on resolution:
- * - 4K (2160p+): 40 Mbps
- * - 2K (1440p):  25 Mbps
- * - 1080p:       15 Mbps
- * - <1080p:       8 Mbps
+ * Scales MediaRecorder video bitrate based on resolution & device profile:
+ * - Mobile / '720p' Safe Mode: 2.5 Mbps (prevents mobile encoder buffer OOM)
+ * - Desktop 4K (2160p+): 40 Mbps
+ * - Desktop 2K (1440p):  25 Mbps
+ * - Desktop 1080p:       15 Mbps
+ * - Desktop <1080p:       8 Mbps
  */
-export function computeDynamicVideoBitrate(width: number, height: number): number {
+export function computeDynamicVideoBitrate(
+  width: number,
+  height: number,
+  options?: { quality?: ExportQuality; isMobile?: boolean }
+): number {
+  if (options?.isMobile || options?.quality === '720p') {
+    return MOBILE_SAFE_BITRATE_BPS;
+  }
+
   const shortEdge = Math.min(width, height);
   const longEdge = Math.max(width, height);
 
@@ -79,16 +112,19 @@ export function computeDynamicVideoBitrate(width: number, height: number): numbe
 }
 
 const MIME_CANDIDATES = [
+  { mime: 'video/webm;codecs=vp8,opus', ext: 'webm' as const },
+  { mime: 'video/webm;codecs=vp8', ext: 'webm' as const },
+  { mime: 'video/webm', ext: 'webm' as const },
   { mime: 'video/mp4;codecs=avc1,mp4a.40.2', ext: 'mp4' as const },
   { mime: 'video/mp4', ext: 'mp4' as const },
-  { mime: 'video/webm;codecs=vp9,opus', ext: 'webm' as const },
-  { mime: 'video/webm;codecs=vp8,opus', ext: 'webm' as const },
-  { mime: 'video/webm', ext: 'webm' as const },
 ];
 
-function pickSupportedRecorderFormat(): { mime: string; ext: 'mp4' | 'webm' } {
+export function pickSupportedRecorderFormat(): { mime: string; ext: 'mp4' | 'webm' } {
   if (typeof MediaRecorder === 'undefined') {
     throw new Error('MediaRecorder API is not supported in this browser.');
+  }
+  if (typeof MediaRecorder.isTypeSupported !== 'function') {
+    return { mime: 'video/webm', ext: 'webm' };
   }
   for (const candidate of MIME_CANDIDATES) {
     if (MediaRecorder.isTypeSupported(candidate.mime)) {
@@ -110,7 +146,9 @@ export async function exportBurnedInVideo(
   signal?: AbortSignal,
   options: VideoExportOptions = {}
 ): Promise<BurnInResult> {
-  const quality: ExportQuality = options.quality ?? 'original';
+  const detectedMobile = options.isMobile ?? isMobileDevice();
+  const quality: ExportQuality =
+    options.quality ?? (detectedMobile ? '720p' : 'original');
   const backgroundMode: ExportBackgroundMode = options.backgroundMode ?? 'video';
 
   if (typeof document !== 'undefined' && 'fonts' in document) {
@@ -177,21 +215,30 @@ export async function exportBurnedInVideo(
     mediaEl.addEventListener('error', onError);
   });
 
-  // Match video's exact native dimensions (or 1080p Fast when selected); audio defaults to 1080p/720p 16:9
-  let width = quality === '1080p' ? 1920 : 1280;
-  let height = quality === '1080p' ? 1080 : 720;
+  // Cap export canvas to <=720p on mobile (or '720p' Fast Mode) maintaining aspect ratio
+  const effectiveAudioDims = computeExportDimensions(
+    quality === '1080p' ? 1920 : 1280,
+    quality === '1080p' ? 1080 : 720,
+    quality,
+    detectedMobile
+  );
+  let width = effectiveAudioDims.width;
+  let height = effectiveAudioDims.height;
   if (media.kind === 'video') {
     const videoEl = mediaEl as HTMLVideoElement;
-    const rawW = videoEl.videoWidth || media.width || 1920;
-    const rawH = videoEl.videoHeight || media.height || 1080;
-    const dims = computeExportDimensions(rawW, rawH, quality);
+    const rawW = videoEl.videoWidth || media.width || 1280;
+    const rawH = videoEl.videoHeight || media.height || 720;
+    const dims = computeExportDimensions(rawW, rawH, quality, detectedMobile);
     width = dims.width;
     height = dims.height;
   }
   canvas.width = width;
   canvas.height = height;
 
-  const bitrateBps = computeDynamicVideoBitrate(width, height);
+  const bitrateBps = computeDynamicVideoBitrate(width, height, {
+    quality,
+    isMobile: detectedMobile,
+  });
 
   const AudioCtx =
     window.AudioContext ||
@@ -213,11 +260,19 @@ export async function exportBurnedInVideo(
     ...destNode.stream.getAudioTracks(),
   ]);
 
-  const chunks: BlobPart[] = [];
-  const recorder = new MediaRecorder(combinedStream, {
-    mimeType: format.mime,
-    videoBitsPerSecond: bitrateBps,
-  });
+  let chunks: BlobPart[] = [];
+  let recorder: MediaRecorder;
+  try {
+    recorder = new MediaRecorder(combinedStream, {
+      mimeType: format.mime,
+      videoBitsPerSecond: bitrateBps,
+    });
+  } catch {
+    // Graceful fallback if a mobile browser rejects specific codec/bitrate hints
+    recorder = new MediaRecorder(combinedStream);
+  }
+  const actualMime = recorder.mimeType || format.mime;
+  const actualExt: 'mp4' | 'webm' = actualMime.includes('mp4') ? 'mp4' : format.ext;
 
   recorder.ondataavailable = (ev) => {
     if (ev.data && ev.data.size > 0) {
@@ -228,23 +283,48 @@ export async function exportBurnedInVideo(
   let rafId = 0;
   let stopped = false;
 
-  const cleanup = async () => {
+  const releaseResources = async () => {
     if (stopped) return;
     stopped = true;
     if (rafId) cancelAnimationFrame(rafId);
+
+    mediaEl.onended = null;
     mediaEl.pause();
     mediaEl.removeAttribute('src');
     mediaEl.load();
+
+    recorder.ondataavailable = null;
+    recorder.onerror = null;
+    recorder.onstop = null;
+
+    canvasStream.getTracks().forEach((t) => t.stop());
+    destNode.stream.getTracks().forEach((t) => t.stop());
     combinedStream.getTracks().forEach((t) => t.stop());
+
+    // Shrink canvas backing store immediately to free GPU/RAM memory on mobile
+    canvas.width = 0;
+    canvas.height = 0;
+
+    try {
+      sourceNode.disconnect();
+      silentGain.disconnect();
+    } catch {
+      // Ignore already disconnected audio nodes
+    }
     await audioCtx.close().catch(() => {});
   };
 
   return new Promise<BurnInResult>((resolve, reject) => {
     const handleAbort = () => {
       if (recorder.state !== 'inactive') {
-        recorder.stop();
+        try {
+          recorder.stop();
+        } catch {
+          // Ignore recorder stop errors during abort
+        }
       }
-      void cleanup();
+      chunks = [];
+      void releaseResources();
       reject(new DOMException('Video export cancelled.', 'AbortError'));
     };
 
@@ -256,19 +336,23 @@ export async function exportBurnedInVideo(
 
     recorder.onerror = () => {
       signal?.removeEventListener('abort', handleAbort);
-      void cleanup();
+      chunks = [];
+      void releaseResources();
       reject(new Error('MediaRecorder encountered an encoding error during export.'));
     };
 
     recorder.onstop = () => {
       signal?.removeEventListener('abort', handleAbort);
-      const blob = new Blob(chunks, { type: format.mime });
-      void cleanup().then(() => {
+      // Free video decoder & canvas GPU backing store first, then materialize final Blob and clear chunk refs
+      void releaseResources().then(() => {
+        const blob = new Blob(chunks, { type: actualMime });
+        chunks.length = 0;
+        chunks = [];
         onProgress({ active: false, progress: 100, stage: 'Export ready!' });
         resolve({
           blob,
-          extension: format.ext,
-          mimeType: format.mime,
+          extension: actualExt,
+          mimeType: actualMime,
           width,
           height,
           bitrateBps,
@@ -277,14 +361,26 @@ export async function exportBurnedInVideo(
     };
 
     const duration = Math.max(0.1, mediaEl.duration || media.duration || 1);
-    const bitrateMbps = Math.round(bitrateBps / 1_000_000);
+    const bitrateMbps = Number((bitrateBps / 1_000_000).toFixed(1));
     const modeLabel =
       backgroundMode === 'greenscreen'
-        ? 'Green Screen Overlay'
+        ? `Green Screen (${width}×${height})`
         : `${width}×${height} @ ${bitrateMbps} Mbps`;
 
-    const drawFrame = () => {
+    const FRAME_INTERVAL_MS = 1000 / 30; // Cap rendering at 30 FPS to avoid high-refresh OOM on mobile
+    let lastDrawMs = -Infinity;
+
+    const drawFrame = (now = performance.now()) => {
       if (stopped) return;
+
+      if (!mediaEl.paused && !mediaEl.ended) {
+        rafId = requestAnimationFrame(drawFrame);
+      }
+
+      if (now - lastDrawMs < FRAME_INTERVAL_MS) {
+        return;
+      }
+      lastDrawMs = now;
 
       const currentTime = mediaEl.currentTime;
       const pct = Math.min(99, Math.max(3, Math.round((currentTime / duration) * 100)));
@@ -306,10 +402,6 @@ export async function exportBurnedInVideo(
       const activeSegment = findActiveSegment(segments, currentTime);
       if (activeSegment) {
         drawStyledSinhalaCaption(ctx, width, height, activeSegment, currentTime, style);
-      }
-
-      if (!mediaEl.paused && !mediaEl.ended) {
-        rafId = requestAnimationFrame(drawFrame);
       }
     };
 
@@ -333,16 +425,28 @@ export async function exportBurnedInVideo(
       void audioCtx.resume();
     }
     mediaEl.currentTime = 0;
-    recorder.start(250);
+    // Collect periodic 1s chunks so mobile browsers do not hold one monolithic un-flushed buffer
+    recorder.start(1000);
     void mediaEl
       .play()
       .then(() => {
-        drawFrame();
+        drawFrame(performance.now());
       })
       .catch((err) => {
-        if (recorder.state !== 'inactive') recorder.stop();
-        void cleanup();
-        reject(new Error(`Playback failed during export: ${err instanceof Error ? err.message : String(err)}`));
+        if (recorder.state !== 'inactive') {
+          try {
+            recorder.stop();
+          } catch {
+            // Ignore recorder stop failure
+          }
+        }
+        chunks = [];
+        void releaseResources();
+        reject(
+          new Error(
+            `Playback failed during export: ${err instanceof Error ? err.message : String(err)}`
+          )
+        );
       });
   });
 }

@@ -76,7 +76,7 @@ export interface SavedCustomStyle {
   createdAt: number;
 }
 
-export type ExportQuality = 'original' | '1080p';
+export type ExportQuality = '720p' | '1080p' | 'original';
 
 export type ExportBackgroundMode = 'video' | 'greenscreen';
 

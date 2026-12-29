@@ -24,6 +24,9 @@ import {
   computeCaptionCenter,
   computeDynamicVideoBitrate,
   computeExportDimensions,
+  isMobileDevice,
+  MOBILE_SAFE_BITRATE_BPS,
+  pickSupportedRecorderFormat,
 } from '../canvasRenderer';
 import { convertSinglishToSinhala } from '../singlishConverter';
 import { unicodeToFM } from '../unicodeToFM';
@@ -173,6 +176,41 @@ describe('canvasRenderer layout math', () => {
     expect(computeDynamicVideoBitrate(2160, 3840)).toBe(40_000_000);
     expect(computeDynamicVideoBitrate(3840, 2160)).toBe(40_000_000);
     expect(computeDynamicVideoBitrate(720, 1280)).toBe(8_000_000);
+    expect(computeDynamicVideoBitrate(1080, 1920, { isMobile: true })).toBe(
+      MOBILE_SAFE_BITRATE_BPS
+    );
+    expect(computeDynamicVideoBitrate(1280, 720, { quality: '720p' })).toBe(2_500_000);
+  });
+
+  it('caps export dimensions to 720p on mobile or 720p mode while keeping aspect ratio, and falls back codecs cleanly', () => {
+    expect(computeExportDimensions(2160, 3840, '720p')).toEqual({ width: 720, height: 1280 });
+    expect(computeExportDimensions(3840, 2160, '720p')).toEqual({ width: 1280, height: 720 });
+    expect(computeExportDimensions(1080, 1920, 'original', true)).toEqual({
+      width: 720,
+      height: 1280,
+    });
+
+    vi.stubGlobal('navigator', {
+      userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile Safari/537.36',
+    });
+    expect(isMobileDevice()).toBe(true);
+
+    const mockRecorder = {
+      isTypeSupported: vi.fn(
+        (mime: string) => mime === 'video/webm;codecs=vp8,opus' || mime === 'video/mp4'
+      ),
+    };
+    vi.stubGlobal('MediaRecorder', mockRecorder);
+    try {
+      expect(pickSupportedRecorderFormat()).toEqual({
+        mime: 'video/webm;codecs=vp8,opus',
+        ext: 'webm',
+      });
+      mockRecorder.isTypeSupported.mockImplementation((m: string) => m === 'video/mp4');
+      expect(pickSupportedRecorderFormat()).toEqual({ mime: 'video/mp4', ext: 'mp4' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
